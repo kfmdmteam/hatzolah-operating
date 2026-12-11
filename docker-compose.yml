@@ -1,0 +1,27 @@
+# Single-server deployment. Put a TLS-terminating reverse proxy (Caddy, nginx, a cloud load balancer)
+# in front of port 3000 - the app must only ever be reached over HTTPS.
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ems
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      POSTGRES_DB: ems
+    volumes: [dbdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U ems]
+      interval: 5s
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      DATABASE_URL: postgres://ems:${DB_PASSWORD}@db:5432/ems
+      DATA_KEYS: ${DATA_KEYS:?set DATA_KEYS in .env}
+      ORG_NAME: ${ORG_NAME:-Hatzolah}
+      ORG_TZ: ${ORG_TZ:-America/New_York}
+      TRUST_PROXY: "true"
+    ports: ["127.0.0.1:3000:3000"]
+volumes:
+  dbdata:
