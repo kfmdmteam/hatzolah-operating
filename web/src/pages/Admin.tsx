@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { CERT_LEVELS, ROLES } from '../../../shared.ts';
+import { CERT_LEVELS, ROLES, ROLE_INFO, type Role } from '../../../shared.ts';
+import { Credentials } from './Training.tsx';
 import { api, get, post } from '../api.ts';
 import { Err, Field, Loading, Modal, fmtDate, fmtDateTime, today, useAction, useLoad } from '../ui.tsx';
 
@@ -18,13 +19,13 @@ function TempPassword({ unit, password, onClose }: { unit: string; password: str
 
 function MemberForm({ member, onClose, onTemp }: { member?: any; onClose: () => void; onTemp: (unit: string, pw: string) => void }) {
   const [f, setF] = useState({
-    unit_number: '', first_name: '', last_name: '', phone: '', email: '', role: 'member', cert_level: 'EMT', active: true,
-    ...(member ?? {}), cert_expires: member?.cert_expires ?? '', cpr_expires: member?.cpr_expires ?? '',
+    unit_number: '', first_name: '', last_name: '', phone: '', email: '', roles: ['member'] as Role[], cert_level: 'EMT', active: true,
+    ...(member ?? {}), cert_expires: member?.cert_expires ?? '', cpr_expires: member?.cpr_expires ?? '', hipaa_training_on: member?.hipaa_training_on ?? '',
   });
   const act = useAction();
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const body = () => ({
-    unit_number: f.unit_number, first_name: f.first_name, last_name: f.last_name, phone: f.phone, email: f.email, role: f.role,
+    unit_number: f.unit_number, first_name: f.first_name, last_name: f.last_name, phone: f.phone, email: f.email, roles: f.roles, hipaa_training_on: f.hipaa_training_on || null,
     cert_level: f.cert_level, cert_expires: f.cert_expires || null, cpr_expires: f.cpr_expires || null, active: f.active,
   });
   const save = (e: React.FormEvent) => {
@@ -44,16 +45,23 @@ function MemberForm({ member, onClose, onTemp }: { member?: any; onClose: () => 
       <form className="grid" onSubmit={save}>
         <Err msg={act.error} />
         <Field label="Unit number"><input value={f.unit_number} onChange={set('unit_number')} required maxLength={20} autoFocus={!member} /></Field>
-        <Field label="Role" hint="Admin: everything. Supervisor: reviews reports, statistics. Dispatcher: runs calls. Member: responds, writes reports.">
-          <select value={f.role} onChange={set('role')}>{ROLES.map((r) => <option key={r}>{r}</option>)}</select>
-        </Field>
+        <Field label="Phone"><input value={f.phone} onChange={set('phone')} inputMode="tel" /></Field>
+        <fieldset className="wide roles">
+          <legend>Roles (tick all that apply)</legend>
+          {ROLES.map((r) => (
+            <label key={r} className="check">
+              <input type="checkbox" checked={f.roles.includes(r)} onChange={(e) => setF({ ...f, roles: e.target.checked ? [...f.roles, r] : f.roles.filter((x: Role) => x !== r) })} />
+              <span><b>{ROLE_INFO[r][0]}</b> <span className="muted small">{ROLE_INFO[r][1]}</span></span>
+            </label>
+          ))}
+        </fieldset>
         <Field label="First name"><input value={f.first_name} onChange={set('first_name')} required /></Field>
         <Field label="Last name"><input value={f.last_name} onChange={set('last_name')} required /></Field>
-        <Field label="Phone"><input value={f.phone} onChange={set('phone')} inputMode="tel" /></Field>
         <Field label="Email"><input type="email" value={f.email} onChange={set('email')} /></Field>
         <Field label="Certification level"><select value={f.cert_level} onChange={set('cert_level')}>{CERT_LEVELS.map((r) => <option key={r}>{r}</option>)}</select></Field>
         <Field label="Certification expires"><input type="date" value={f.cert_expires} onChange={set('cert_expires')} /></Field>
         <Field label="CPR expires"><input type="date" value={f.cpr_expires} onChange={set('cpr_expires')} /></Field>
+        <Field label="HIPAA training completed"><input type="date" value={f.hipaa_training_on} onChange={set('hipaa_training_on')} /></Field>
         <label className="check"><input type="checkbox" checked={f.active} onChange={set('active')} /> Active (can sign in)</label>
         <div className="actions wide">
           {member && <button type="button" disabled={act.busy} onClick={() => reset(false)}>Reset password</button>}
@@ -62,6 +70,7 @@ function MemberForm({ member, onClose, onTemp }: { member?: any; onClose: () => 
           <button className="primary" disabled={act.busy}>{member ? 'Save' : 'Add member'}</button>
         </div>
       </form>
+      {member && <><h2>Certificates</h2><Credentials memberId={member.id} manage /></>}
     </Modal>
   );
 }
@@ -80,7 +89,7 @@ function Members() {
           <tbody>
             {data.members.map((m: any) => (
               <tr key={m.id} className={m.active ? '' : 'inactive'}>
-                <td><b>{m.unit_number}</b></td><td>{m.first_name} {m.last_name}</td><td>{m.role}</td><td>{m.cert_level}</td>
+                <td><b>{m.unit_number}</b></td><td>{m.first_name} {m.last_name}</td><td>{m.roles.map((r: Role) => ROLE_INFO[r][0]).join(', ')}</td><td>{m.cert_level}</td>
                 <td>{exp(m.cert_expires)}</td><td>{exp(m.cpr_expires)}</td><td>{m.phone || '—'}</td>
                 <td>{!m.active ? 'Inactive' : [m.locked && 'Locked', m.must_change_password && 'Temp password', m.totp_enabled ? 'Two-step on' : 'No two-step'].filter(Boolean).join(' · ')}</td>
                 <td><button className="small" onClick={() => setEdit(m)}>Edit</button></td>
@@ -138,7 +147,7 @@ function SimpleList({ kind }: { kind: 'vehicles' | 'hospitals' }) {
   );
 }
 
-function Audit() {
+export function Audit() {
   const [unit, setUnit] = useState(''), [action, setAction] = useState('');
   const [before, setBefore] = useState<number[]>([]);
   const qs = new URLSearchParams(Object.entries({ unit, action, before: before.at(-1)?.toString() ?? '' }).filter(([, v]) => v)).toString();
@@ -176,16 +185,16 @@ function Audit() {
 }
 
 export function Admin() {
-  const [tab, setTab] = useState<'members' | 'vehicles' | 'hospitals' | 'audit'>('members');
+  const [tab, setTab] = useState<'members' | 'vehicles' | 'hospitals'>('members');
   return (
     <div className="stack">
       <div className="bar">
         <h1>Administration</h1>
         <div className="tabs">
-          {(['members', 'vehicles', 'hospitals', 'audit'] as const).map((t) => <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{{ members: 'Members', vehicles: 'Vehicles', hospitals: 'Hospitals', audit: 'Audit log' }[t]}</button>)}
+          {(['members', 'vehicles', 'hospitals'] as const).map((t) => <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{{ members: 'Members', vehicles: 'Vehicles', hospitals: 'Hospitals' }[t]}</button>)}
         </div>
       </div>
-      {tab === 'members' ? <Members /> : tab === 'audit' ? <Audit /> : <SimpleList key={tab} kind={tab} />}
+      {tab === 'members' ? <Members /> : <SimpleList key={tab} kind={tab} />}
     </div>
   );
 }

@@ -18,7 +18,7 @@ const csvCell = (v: unknown) => {
 
 export async function reportRoutes(app: FastifyInstance) {
   app.get('/api/reports/summary', async (req) => {
-    requireRole(req, 'admin', 'supervisor');
+    requireRole(req, 'admin', 'supervisor', 'board');
     const { from, to } = range.parse(req.query);
     const a = [from, to, config.orgTz];
     const group = (expr: string, extra = '') => q(
@@ -30,7 +30,8 @@ export async function reportRoutes(app: FastifyInstance) {
     const [totals, times, byNature, byZone, byPriority, byDisposition, byHour, byDow, daily, outcomes, impressions, ages, hospitals] = await Promise.all([
       q1(`select count(*)::int as calls, count(*) filter (where c.status = 'cancelled')::int as cancelled,
                  count(*) filter (where c.disposition = 'Transported')::int as transported,
-                 count(*) filter (where c.status not in ('closed','cancelled'))::int as open
+                 count(*) filter (where c.status not in ('closed','cancelled'))::int as open,
+                 count(c.als_requested_at)::int as als
             from calls c where ${IN_RANGE}`, a),
       q1(`select ${pct(0.5, roll)} as roll_median, ${pct(0.9, roll)} as roll_p90,
                  ${pct(0.5, scene)} as scene_median, ${pct(0.9, scene)} as scene_p90, round(avg(${scene}))::int as scene_avg,
@@ -49,7 +50,7 @@ export async function reportRoutes(app: FastifyInstance) {
   });
 
   app.get('/api/reports/members', async (req) => {
-    requireRole(req, 'admin', 'supervisor');
+    requireRole(req, 'admin', 'supervisor', 'board');
     const { from, to } = range.parse(req.query);
     const rt = secs('x.on_scene_at', 'x.dispatched_at');
     return {
@@ -66,8 +67,8 @@ export async function reportRoutes(app: FastifyInstance) {
   });
 
   app.get('/api/reports/compliance', async (req) => {
-    requireRole(req, 'admin', 'supervisor');
-    const [missingPcr, review, staleDrafts, certs] = await Promise.all([
+    requireRole(req, 'admin', 'supervisor', 'board', 'privacy');
+    const [missingPcr, review, staleDrafts, certs, credentials] = await Promise.all([
       q(`select c.id, c.call_number, c.nature, c.created_at, c.disposition,
                 (select string_agg(m.unit_number, ', ' order by m.unit_number) from call_responders r join members m on m.id = r.member_id where r.call_id = c.id) as units
            from calls c where c.status = 'closed' and c.created_at > now() - interval '90 days'
@@ -80,12 +81,14 @@ export async function reportRoutes(app: FastifyInstance) {
       q(`select id, unit_number, first_name || ' ' || last_name as name, cert_level, cert_expires, cpr_expires from members
           where active and (cert_expires < current_date + 60 or cpr_expires < current_date + 60)
           order by least(coalesce(cert_expires, 'infinity'), coalesce(cpr_expires, 'infinity'))`),
+      q(`select c.id, m.unit_number, m.first_name || ' ' || m.last_name as name, c.kind, c.number, c.expires_on from credentials c
+           join members m on m.id = c.member_id where m.active and c.expires_on < current_date + 60 order by c.expires_on`),
     ]);
-    return { missingPcr, review, staleDrafts, certs };
+    return { missingPcr, review, staleDrafts, certs, credentials };
   });
 
   app.get('/api/reports/calls.csv', async (req, reply) => {
-    requireRole(req, 'admin', 'supervisor');
+    requireRole(req, 'admin', 'supervisor', 'board');
     const { from, to } = range.parse(req.query);
     const rows = await q(
       `select c.call_number, to_char(c.created_at at time zone $3, 'YYYY-MM-DD') as date, to_char(c.created_at at time zone $3, 'HH24:MI:SS') as time,

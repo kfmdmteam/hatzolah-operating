@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { PCR_OUTCOMES } from '../../../shared.ts';
+import { DISCLOSURE_PURPOSES, PCR_OUTCOMES } from '../../../shared.ts';
 import { api, get, post } from '../api.ts';
-import { Err, Field, Loading, Status, fmtDateTime, useAction, useLoad } from '../ui.tsx';
+import { Err, Field, Loading, Restricted, Status, fmtDate, fmtDateTime, has, today, useAction, useAuth, useLoad } from '../ui.tsx';
 import { useLookups } from './Board.tsx';
 
 const VITALS: [string, string, boolean][] = [
@@ -13,11 +13,42 @@ const nowHM = () => new Date().toTimeString().slice(0, 5);
 const blankVitals = () => ({ time: nowHM(), bp: '', pulse: null, resp: null, spo2: null, glucose: null, temp: null, pain: null, gcs: null });
 const blankTx = () => ({ time: nowHM(), kind: 'Procedure', name: '', dose: '', route: '', by: '', response: '' });
 
+function Disclosures({ pcrId }: { pcrId: string }) {
+  const { data, error, reload } = useLoad(() => get(`/api/privacy/disclosures?pcr_id=${pcrId}`), [pcrId]);
+  const blank = { disclosed_on: today(), purpose: '', recipient: '', recipient_address: '', description: '' };
+  const [f, setF] = useState(blank);
+  const [open, setOpen] = useState(false);
+  const act = useAction();
+  const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
+  return (
+    <section className="card stack noprint">
+      <h2>Disclosures of this record</h2>
+      <p className="muted small">Record every time this report (or information from it) is released outside the organization. Entries are permanent and available to the patient on request for six years.</p>
+      <Err msg={error || act.error} />
+      <ul className="plain">
+        {data?.rows.map((r: any) => <li key={r.id}><b>{fmtDate(r.disclosed_on)}</b> · {r.purpose} · to {r.recipient}{r.recipient_address && `, ${r.recipient_address}`}<br />{r.description} <span className="muted small">(recorded by {r.recorded_by})</span></li>)}
+        {data && !data.rows.length && <li className="muted">No disclosures recorded.</li>}
+      </ul>
+      {!open ? <div className="actions left"><button onClick={() => setOpen(true)}>Record a disclosure</button></div> : (
+        <form className="grid" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await post(`/api/pcrs/${pcrId}/disclosures`, f); setF(blank); setOpen(false); await reload(); }); }}>
+          <Field label="Date disclosed"><input type="date" value={f.disclosed_on} max={today()} onChange={set('disclosed_on')} required /></Field>
+          <Field label="Purpose"><select value={f.purpose} onChange={set('purpose')} required><option value="">Choose…</option>{DISCLOSURE_PURPOSES.map((p) => <option key={p}>{p}</option>)}</select></Field>
+          <Field label="Released to (person / organization)"><input value={f.recipient} onChange={set('recipient')} required /></Field>
+          <Field label="Their address"><input value={f.recipient_address} onChange={set('recipient_address')} /></Field>
+          <Field label="What was released" wide><input value={f.description} onChange={set('description')} required placeholder="e.g. full report, certified copy" /></Field>
+          <div className="actions wide"><button type="button" className="ghost" onClick={() => setOpen(false)}>Cancel</button><button className="primary" disabled={act.busy}>Save disclosure</button></div>
+        </form>
+      )}
+    </section>
+  );
+}
+
 export function PcrEdit() {
   const { id } = useParams();
   const nav = useNavigate();
   const { hospitals } = useLookups();
-  const loaded = useLoad(() => get(`/api/pcrs/${id}`), [id]);
+  const { me } = useAuth();
+  const loaded = useLoad(() => get(`/api/pcrs/${id}`).catch((e) => { if (e.code === 'restricted') return { restricted: true }; throw e; }), [id]);
   const [d, setD] = useState<any>();
   const [saved, setSaved] = useState<'saved' | 'dirty' | 'saving' | 'error'>('saved');
   const [saveErr, setSaveErr] = useState('');
@@ -27,7 +58,7 @@ export function PcrEdit() {
   const doc = loaded.data;
 
   useEffect(() => {
-    if (doc) { setD(doc.data); latest.current = doc.data; version.current = doc.version; setSaved('saved'); }
+    if (doc && !doc.restricted) { setD(doc.data); latest.current = doc.data; version.current = doc.version; setSaved('saved'); }
   }, [doc]);
 
   // Saves are serialised so two in-flight saves can never race the version counter.
@@ -59,6 +90,7 @@ export function PcrEdit() {
   }, [saved]);
 
   if (loaded.error && !doc) return <Err msg={loaded.error} />;
+  if (doc?.restricted) return <Restricted entity="pcr" id={id!} onGranted={loaded.reload} />;
   if (!doc || !d) return <Loading />;
   const ro = !doc.canEdit;
   const change = (next: any) => { latest.current = next; setD(next); setSaved('dirty'); };
@@ -81,7 +113,7 @@ export function PcrEdit() {
           {!ro && <span className={`savestate ${saved}`} role="status">{{ saved: 'All changes saved', dirty: 'Unsaved changes…', saving: 'Saving…', error: 'NOT SAVED' }[saved]}</span>}
           {!ro && <button disabled={saved === 'saving'} onClick={() => save().catch(() => {})}>Save</button>}
           {!ro && <button className="primary" disabled={act.busy} onClick={submit}>Submit for review</button>}
-          {ro && <button onClick={() => window.print()}>Print</button>}
+          {ro && <button disabled={act.busy} onClick={() => act.run(async () => { await post(`/api/pcrs/${id}/printed`); window.print(); })}>Print</button>}
           {doc.status === 'draft' && doc.canEdit && (
             <button className="danger" disabled={act.busy} onClick={() => { if (confirm('Delete this draft report? This cannot be undone.')) act.run(async () => { await api('DELETE', `/api/pcrs/${id}`); nav('/pcrs'); }); }}>Delete draft</button>
           )}
@@ -219,6 +251,7 @@ export function PcrEdit() {
           <ul className="plain">{doc.addenda.map((a: any) => <li key={a.id}><b>{a.unit_number}</b> · {fmtDateTime(a.at)}<br />{a.text}</li>)}</ul>
         </section>
       )}
+      {doc.status !== 'draft' && has(me, 'admin', 'supervisor', 'privacy') && <Disclosures pcrId={id!} />}
       {doc.canAddendum && (
         <form className="card stack noprint" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await post(`/api/pcrs/${id}/addenda`, { text: addendum }); setAddendum(''); await loaded.reload(); }); }}>
           <h2>Add an addendum</h2>

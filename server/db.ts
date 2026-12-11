@@ -49,4 +49,4 @@ export async function migrate(): Promise<string[]> {
 }
 
 // Cross-instance change notifications. Payloads are topic names only - never PHI.
-export const notify = (db: Db, topic: 'calls' | 'members' | 'pcrs') => db.query('select pg_notify($1, $2)', ['ems', topic]);
+export const notify = (db: Db, topic: 'calls' | 'members' | 'pcrs' | 'messages' | 'stock' | 'fleet') => db.query('select pg_notify($1, $2)', ['ems', topic]);

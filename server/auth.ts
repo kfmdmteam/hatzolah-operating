@@ -5,9 +5,11 @@ import { config } from './config.ts';
 import { decrypt, encrypt, hashPassword, newTotpSecret, randomToken, sha256, verifyPassword, verifyTotp } from './crypto.ts';
 import { pool, q, q1, type Db } from './db.ts';
 
-export type Role = 'admin' | 'supervisor' | 'dispatcher' | 'member';
+import { POLICY_VERSION, type Role } from '../shared.ts';
+export type { Role };
+type Gate = 'password_change' | 'policy_ack' | 'totp_setup' | null;
 export type Me = {
-  id: string; unit_number: string; first_name: string; last_name: string; role: Role;
+  id: string; unit_number: string; first_name: string; last_name: string; roles: Role[]; gate: Gate;
   cert_level: string; must_change_password: boolean; totp_enabled: boolean; on_duty: boolean;
 };
 
@@ -30,9 +32,28 @@ export const forbidden = () => new HttpError(403, 'You do not have permission to
 export const notFound = () => new HttpError(404, 'Not found', 'not_found');
 
 export function requireRole(req: FastifyRequest, ...roles: Role[]) {
-  if (!roles.includes(req.me.role)) throw forbidden();
+  if (!has(req.me, ...roles)) throw forbidden();
 }
-export const isStaff = (me: Me) => me.role !== 'member'; // admin, supervisor, dispatcher
+export const has = (me: Me, ...roles: Role[]) => roles.some((r) => me.roles.includes(r));
+export const isStaff = (me: Me) => has(me, 'admin', 'supervisor', 'dispatcher'); // run or oversee calls
+export const isReviewer = (me: Me) => has(me, 'admin', 'supervisor'); // clinical review of PCRs
+export const seesCalls = (me: Me) => has(me, 'admin', 'supervisor', 'dispatcher', 'member');
+
+/** A member who documented an emergency reason has time-limited access to one record; the privacy officer reviews every use. */
+export const hasEmergencyAccess = async (me: Me, entity: 'call' | 'pcr', id: string) =>
+  !!(await q1('select 1 from emergency_access where member_id = $1 and entity = $2 and entity_id = $3 and expires_at > now() limit 1', [me.id, entity, id]));
+
+// Things a person must finish before the rest of the system opens up, in order.
+function gateFor(m: { must_change_password: boolean; policy_ack_version: number; totp_enabled: boolean; roles: Role[] }): Gate {
+  if (m.must_change_password) return 'password_change';
+  if (m.policy_ack_version < POLICY_VERSION) return 'policy_ack';
+  if (!m.totp_enabled && m.roles.some((r) => config.require2faRoles.includes(r))) return 'totp_setup';
+  return null;
+}
+const GATE_MSG = {
+  password_change: 'Password change required', policy_ack: 'Confidentiality agreement must be accepted',
+  totp_setup: 'Your role requires two-step verification - set it up to continue',
+};
 
 export async function audit(
   req: FastifyRequest | null, action: string, entity?: string, entityId?: string, detail?: object, db: Db = pool,
@@ -57,7 +78,8 @@ function safeEq(a: string, b: string) {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
-const meCols = 'm.id, m.unit_number, m.first_name, m.last_name, m.role, m.cert_level, m.must_change_password, m.totp_enabled, m.on_duty';
+const meCols = 'm.id, m.unit_number, m.first_name, m.last_name, m.roles, m.cert_level, m.must_change_password, m.totp_enabled, m.on_duty, m.policy_ack_version';
+const toMe = ({ policy_ack_version, ...m }: any): Me => ({ ...m, gate: gateFor({ ...m, policy_ack_version }) });
 
 export async function authPlugin(app: FastifyInstance) {
   app.decorateRequest('me', null as any);
@@ -80,13 +102,13 @@ export async function authPlugin(app: FastifyInstance) {
       throw new HttpError(401, 'Session expired - please sign in again', 'unauthenticated');
     }
     const { csrf, last_seen, ...me } = row;
-    req.me = me;
+    req.me = toMe(me);
     req.sessionHash = hash;
     req.csrf = csrf;
     if (req.method !== 'GET' && req.method !== 'HEAD' && !safeEq(String(req.headers['x-csrf-token'] ?? ''), csrf))
       throw new HttpError(403, 'Invalid request token - reload the page', 'csrf');
-    if (me.must_change_password && !req.url.startsWith('/api/auth/'))
-      throw new HttpError(403, 'Password change required', 'password_change_required');
+    if (req.me.gate && !req.url.startsWith('/api/auth/'))
+      throw new HttpError(403, GATE_MSG[req.me.gate], `${req.me.gate}_required`);
     // Background streams (passive) never extend the idle timer.
     if (!req.routeOptions.config.passive && Date.now() - new Date(last_seen).getTime() > 30_000)
       await q('update sessions set last_seen = now() where token_hash = $1', [hash]);
@@ -121,7 +143,7 @@ export async function authPlugin(app: FastifyInstance) {
       if (!step) { await fail('bad_totp'); throw new HttpError(401, 'Incorrect authenticator code', 'invalid_totp'); }
       await q('update members set totp_last_step = $2 where id = $1', [m.id, step]);
     }
-    await q('update members set failed_logins = 0, locked_until = null where id = $1', [m.id]);
+    await q('update members set failed_logins = 0, locked_until = null, last_login_at = now() where id = $1', [m.id]);
     const token = randomToken(), csrf = randomToken(24);
     await q(
       `insert into sessions (token_hash, member_id, csrf, expires_at, ip, user_agent)
@@ -130,8 +152,8 @@ export async function authPlugin(app: FastifyInstance) {
     );
     await audit(req, 'login.ok', 'member', m.id, undefined, pool, actor);
     reply.setCookie(COOKIE, token, cookieOpts);
-    const me = await q1(`select ${meCols} from members m where id = $1`, [m.id]);
-    return { me, csrf, org: config.orgName, idleMinutes: config.sessionIdleMin };
+    const me = toMe(await q1(`select ${meCols} from members m where id = $1`, [m.id]));
+    return { me, csrf, lastLogin: m.last_login_at, org: config.orgName, idleMinutes: config.sessionIdleMin };
   });
 
   app.get('/api/auth/me', async (req) => ({ me: req.me, csrf: req.csrf, org: config.orgName, idleMinutes: config.sessionIdleMin }));
@@ -154,6 +176,25 @@ export async function authPlugin(app: FastifyInstance) {
     await q('delete from sessions where member_id = $1 and token_hash <> $2', [req.me.id, req.sessionHash]);
     await audit(req, 'password.changed', 'member', req.me.id);
     return { ok: true };
+  });
+
+  app.post('/api/auth/policy-ack', async (req) => {
+    const { name } = z.object({ name: z.string().trim().min(3).max(120) }).parse(req.body);
+    await q('update members set policy_ack_version = $2, policy_ack_at = now() where id = $1', [req.me.id, POLICY_VERSION]);
+    await audit(req, 'policy.acknowledged', 'member', req.me.id, { version: POLICY_VERSION, signed_as: name });
+    return { ok: true };
+  });
+
+  // Own devices and recent sign-in activity, so people can spot misuse of their account.
+  app.get('/api/auth/security', async (req) => ({
+    sessions: (await q('select token_hash, created_at, last_seen, ip, user_agent from sessions where member_id = $1 and expires_at > now() order by last_seen desc', [req.me.id]))
+      .map(({ token_hash, ...s }) => ({ ...s, current: token_hash === req.sessionHash })),
+    activity: await q(`select at, action, ip from audit_log where member_id = $1 and action like 'login.%' order by id desc limit 15`, [req.me.id]),
+  }));
+  app.post('/api/auth/sessions/revoke-others', async (req) => {
+    const r = await pool.query('delete from sessions where member_id = $1 and token_hash <> $2', [req.me.id, req.sessionHash]);
+    await audit(req, 'sessions.revoked', 'member', req.me.id, { count: r.rowCount });
+    return { revoked: r.rowCount };
   });
 
   // Two-step verification: setup stores a pending secret; it only takes effect once a code is confirmed.

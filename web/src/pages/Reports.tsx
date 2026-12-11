@@ -81,6 +81,7 @@ export function Reports() {
         <>
           <div className="tiles">
             <Tile label="Calls" value={d.totals.calls} sub={`${d.totals.cancelled} cancelled`} />
+            <Tile label="ALS requested" value={d.totals.als} />
             <Tile label="Transported" value={d.totals.transported} sub={d.totals.calls ? `${Math.round((100 * d.totals.transported) / d.totals.calls)}% of calls` : undefined} />
             <Tile label="Median time to on scene" value={fmtDur(d.times.scene_median)} sub={`90th percentile ${fmtDur(d.times.scene_p90)} · ${d.times.measured} calls measured`} />
             <Tile label="Median time to en route" value={fmtDur(d.times.roll_median)} sub={`90th percentile ${fmtDur(d.times.roll_p90)}`} />
@@ -130,6 +131,14 @@ export function Reports() {
                   <td className={m.cert_expires && m.cert_expires < today() ? 'errtext' : ''}>{fmtDate(m.cert_expires)}</td>
                   <td className={m.cpr_expires && m.cpr_expires < today() ? 'errtext' : ''}>{fmtDate(m.cpr_expires)}</td></tr>)}
                 {!d.certs.length && <tr><td colSpan={5} className="muted">All certifications are current.</td></tr>}
+              </tbody></table>
+          </section>
+          <section className="card">
+            <h2>Other certificates expired or expiring within 60 days</h2>
+            <table><thead><tr><th>Unit</th><th>Name</th><th>Certificate</th><th>Number</th><th>Expires</th></tr></thead>
+              <tbody>
+                {d.credentials.map((c: any) => <tr key={c.id}><td><b>{c.unit_number}</b></td><td>{c.name}</td><td>{c.kind}</td><td>{c.number || '—'}</td><td className={c.expires_on < today() ? 'errtext' : ''}>{fmtDate(c.expires_on)}</td></tr>)}
+                {!d.credentials.length && <tr><td colSpan={5} className="muted">None.</td></tr>}
               </tbody></table>
           </section>
           <section className="card">

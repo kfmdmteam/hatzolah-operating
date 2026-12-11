@@ -1,20 +1,21 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { get, post } from '../api.ts';
-import { Err, Loading, Priority, Status, fmtDateTime, fmtDur, fmtTime, isReviewer, isStaff, useAction, useAuth, useLoad } from '../ui.tsx';
+import { Err, Loading, Priority, Restricted, Status, fmtDateTime, fmtDur, fmtTime, isReviewer, isStaff, useAction, useAuth, useLoad } from '../ui.tsx';
 import { CallForm, CloseDialog, ResponderRow, useLookups } from './Board.tsx';
 
 export function CallPage() {
   const { id } = useParams();
   const { me } = useAuth();
   const nav = useNavigate();
-  const { data, error } = useLoad(() => get(`/api/calls/${id}`), [id], ['calls', 'pcrs']);
+  const { data, error, reload } = useLoad(() => get(`/api/calls/${id}`).catch((e) => { if (e.code === 'restricted') return { restricted: true }; throw e; }), [id], ['calls', 'pcrs']);
   const { hospitals } = useLookups();
   const [note, setNote] = useState('');
   const [dialog, setDialog] = useState<'edit' | 'close' | ''>('');
   const act = useAction();
   if (error && !data) return <Err msg={error} />;
   if (!data) return <Loading />;
+  if (data.restricted) return <Restricted entity="call" id={id!} onGranted={reload} />;
   const { call, events, pcrs } = data;
   const d = call.details;
   const open = call.status !== 'closed' && call.status !== 'cancelled';
@@ -35,6 +36,7 @@ export function CallPage() {
         <section className="card">
           <h2>Details</h2>
           <dl>
+            {call.als_requested_at && <><dt>ALS requested</dt><dd>{fmtTime(call.als_requested_at)}</dd></>}
             <dt>Received</dt><dd>{fmtDateTime(call.created_at)}</dd>
             <dt>Address</dt><dd>{d.address}{d.apt && ` · Apt ${d.apt}`}{d.cross_street && ` (x ${d.cross_street})`}</dd>
             <dt>Zone</dt><dd>{call.zone || '—'}</dd>

@@ -2,7 +2,11 @@ import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { get, post, setCsrf } from './api.ts';
-import { Account, PasswordForm } from './pages/Account.tsx';
+import { POLICY_TEXT } from '../../shared.ts';
+import { Account, PasswordForm, TwoStep } from './pages/Account.tsx';
+import { Fleet } from './pages/Fleet.tsx';
+import { Privacy } from './pages/Privacy.tsx';
+import { Training } from './pages/Training.tsx';
 import { Admin } from './pages/Admin.tsx';
 import { Board } from './pages/Board.tsx';
 import { CallPage } from './pages/CallPage.tsx';
@@ -11,9 +15,22 @@ import { PcrEdit } from './pages/PcrEdit.tsx';
 import { PcrList } from './pages/PcrList.tsx';
 import { Reports } from './pages/Reports.tsx';
 import './styles.css';
-import { AuthCtx, Err, Field, isReviewer, useAction, type Me } from './ui.tsx';
+import { AuthCtx, Err, Field, fmtDateTime, has, isReviewer, seesCalls, useAction, type Me } from './ui.tsx';
 
-type Session = { me: Me; org: string; idleMinutes: number };
+type Session = { me: Me; org: string; idleMinutes: number; lastLogin?: string | null };
+
+function PolicyGate({ onDone }: { onDone: () => unknown }) {
+  const [name, setName] = useState('');
+  const act = useAction();
+  return (
+    <form className="stack" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await post('/api/auth/policy-ack', { name }); await onDone(); }); }}>
+      <ol className="policy">{POLICY_TEXT.map((t) => <li key={t}>{t}</li>)}</ol>
+      <Err msg={act.error} />
+      <Field label="Type your full name to sign"><input value={name} onChange={(e) => setName(e.target.value)} required minLength={3} autoComplete="name" /></Field>
+      <button className="primary" disabled={act.busy}>I agree</button>
+    </form>
+  );
+}
 
 function Login({ onDone, notice }: { onDone: (s: Session & { csrf: string }) => void; notice: string }) {
   const [unit, setUnit] = useState(''), [password, setPassword] = useState(''), [totp, setTotp] = useState('');
@@ -60,7 +77,7 @@ function App() {
     idle.current = s.idleMinutes;
     document.title = `${s.org} EMS`;
     setNotice('');
-    setSession({ me: s.me, org: s.org, idleMinutes: s.idleMinutes });
+    setSession((old) => ({ me: s.me, org: s.org, idleMinutes: s.idleMinutes, lastLogin: 'lastLogin' in s ? s.lastLogin : old?.lastLogin }));
   }, []);
   const reload = useCallback(() => get('/api/auth/me').then(adopt), [adopt]);
 
@@ -68,7 +85,7 @@ function App() {
 
   useEffect(() => {
     const on = (e: Event) => {
-      if ((e as CustomEvent).detail === 'password_change_required') { reload().catch(() => {}); return; }
+      if ((e as CustomEvent).detail !== 'unauthenticated') { reload().catch(() => {}); return; }
       setSession((s) => { if (s) setNotice('You were signed out. Please sign in again.'); return null; });
     };
     window.addEventListener('ems:auth', on);
@@ -76,7 +93,7 @@ function App() {
   }, [reload]);
 
   // Live updates + keep-alive while someone is actually using this tab.
-  const signedIn = !!session && !session.me.must_change_password;
+  const signedIn = !!session && !session.me.gate;
   useEffect(() => {
     if (!signedIn) return;
     let es: EventSource, retry: ReturnType<typeof setTimeout>, lastCheck = 0, stopped = false;
@@ -113,41 +130,72 @@ function App() {
   const { me, org } = session;
   const signOut = () => post('/api/auth/logout').catch(() => {}).finally(() => setSession(null));
 
-  if (me.must_change_password)
+  if (me.gate)
     return (
       <main className="login">
-        <div className="card">
-          <h1>Choose a new password</h1>
-          <p className="muted">You signed in with a temporary password. Set your own before continuing.</p>
-          <PasswordForm onDone={reload} />
+        <div className={me.gate === 'policy_ack' ? 'card widecard' : 'card'}>
+          {me.gate === 'password_change' ? (
+            <>
+              <h1>Choose a new password</h1>
+              <p className="muted">You signed in with a temporary password. Set your own before continuing.</p>
+              <PasswordForm onDone={reload} />
+            </>
+          ) : me.gate === 'policy_ack' ? (
+            <>
+              <h1>Confidentiality agreement</h1>
+              <p className="muted">Everyone with access to {org}'s system agrees to the following.</p>
+              <PolicyGate onDone={reload} />
+            </>
+          ) : (
+            <AuthCtx.Provider value={{ me, org, reload }}>
+              <h1>Set up two-step verification</h1>
+              <p className="muted">Your role can open patient records, so a second sign-in step is required.</p>
+              <TwoStep />
+            </AuthCtx.Provider>
+          )}
           <button className="ghost" onClick={signOut}>Sign out</button>
         </div>
       </main>
     );
+  const home = seesCalls(me) ? <Board /> : <Navigate to={has(me, 'board') ? '/stats' : has(me, 'service') ? '/fleet' : has(me, 'privacy') ? '/privacy' : '/account'} />;
+  const stats = isReviewer(me) || has(me, 'board', 'privacy');
+  const privacy = has(me, 'admin', 'privacy');
 
   return (
     <AuthCtx.Provider value={{ me, org, reload }}>
       <header className="top">
         <strong className="brand"><span className="star" aria-hidden>✚</span> {org}</strong>
         <nav>
-          <NavLink to="/" end>Board</NavLink>
-          <NavLink to="/calls">Calls</NavLink>
-          <NavLink to="/pcrs">Patient reports</NavLink>
-          {isReviewer(me) && <NavLink to="/stats">Statistics</NavLink>}
-          {me.role === 'admin' && <NavLink to="/admin">Admin</NavLink>}
+          {seesCalls(me) && <NavLink to="/" end>Board</NavLink>}
+          {seesCalls(me) && <NavLink to="/calls">Calls</NavLink>}
+          {has(me, 'member', 'supervisor', 'admin') && <NavLink to="/pcrs">Patient reports</NavLink>}
+          <NavLink to="/fleet">Fleet &amp; stock</NavLink>
+          <NavLink to="/training">Training</NavLink>
+          {stats && <NavLink to="/stats">Statistics</NavLink>}
+          {privacy && <NavLink to="/privacy">Privacy</NavLink>}
+          {has(me, 'admin') && <NavLink to="/admin">Admin</NavLink>}
         </nav>
         <NavLink to="/account" className="who">{me.unit_number}</NavLink>
         <button className="ghost" onClick={signOut}>Sign out</button>
       </header>
       <main className="page">
+        {session.lastLogin !== undefined && (
+          <div className="alert notice">
+            {session.lastLogin ? `Your previous sign-in was ${fmtDateTime(session.lastLogin)}.` : 'This is your first sign-in.'} If that is not right, tell the privacy officer.
+            <button className="ghost small" onClick={() => setSession({ ...session, lastLogin: undefined })} aria-label="Dismiss">✕</button>
+          </div>
+        )}
         <Routes>
-          <Route path="/" element={<Board />} />
+          <Route path="/" element={home} />
           <Route path="/calls" element={<History />} />
           <Route path="/calls/:id" element={<CallPage />} />
           <Route path="/pcrs" element={<PcrList />} />
           <Route path="/pcrs/:id" element={<PcrEdit />} />
-          <Route path="/stats" element={isReviewer(me) ? <Reports /> : <Navigate to="/" />} />
-          <Route path="/admin" element={me.role === 'admin' ? <Admin /> : <Navigate to="/" />} />
+          <Route path="/fleet" element={<Fleet />} />
+          <Route path="/training" element={<Training />} />
+          <Route path="/stats" element={stats ? <Reports /> : <Navigate to="/" />} />
+          <Route path="/privacy" element={privacy ? <Privacy /> : <Navigate to="/" />} />
+          <Route path="/admin" element={has(me, 'admin') ? <Admin /> : <Navigate to="/" />} />
           <Route path="/account" element={<Account />} />
           <Route path="*" element={<Navigate to="/" />} />
         </Routes>

@@ -27,7 +27,7 @@ export async function api<T = any>(method: string, url: string, body?: unknown):
   const j = await res.json().catch(() => ({}));
   const err = new ApiError(res.status, j.error ?? `Request failed (${res.status})`, j.code ?? 'error');
   // Session ended or a password change became mandatory: let the app shell react.
-  if ((res.status === 401 && err.code === 'unauthenticated') || err.code === 'password_change_required')
+  if ((res.status === 401 && err.code === 'unauthenticated') || /^(password_change|policy_ack|totp_setup)_required$/.test(err.code))
     window.dispatchEvent(new CustomEvent('ems:auth', { detail: err.code }));
   throw err;
 }

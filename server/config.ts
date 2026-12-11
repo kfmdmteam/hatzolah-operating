@@ -48,4 +48,10 @@ export const config = {
   sessionMaxHours: int('SESSION_MAX_HOURS', 12),
   cookieSecure: process.env.COOKIE_SECURE ? process.env.COOKIE_SECURE === 'true' : production,
   trustProxy: process.env.TRUST_PROXY === 'true',
+  // Web Push (phone alerts). Generate with `npm run vapid`. Alerts are off until both keys are set.
+  vapid: process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY
+    ? { publicKey: process.env.VAPID_PUBLIC_KEY, privateKey: process.env.VAPID_PRIVATE_KEY, subject: process.env.VAPID_SUBJECT ?? 'mailto:admin@example.org' }
+    : null,
+  // Roles that may not use the system until two-step verification is on. Empty string disables (not recommended).
+  require2faRoles: (process.env.REQUIRE_2FA_ROLES ?? 'admin,supervisor,privacy').split(',').map((r) => r.trim()).filter(Boolean),
 };

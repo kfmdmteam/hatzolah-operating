@@ -14,6 +14,8 @@ import { q } from './db.ts';
 import { adminRoutes } from './routes/admin.ts';
 import { callRoutes } from './routes/calls.ts';
 import { pcrRoutes } from './routes/pcr.ts';
+import { opsRoutes } from './routes/ops.ts';
+import { privacyRoutes } from './routes/privacy.ts';
 import { reportRoutes } from './routes/reports.ts';
 
 export async function buildApp(opts: { logger?: boolean; rateLimit?: boolean } = {}) {
@@ -30,7 +32,7 @@ export async function buildApp(opts: { logger?: boolean; rateLimit?: boolean } =
   await app.register(helmet, {
     contentSecurityPolicy: {
       directives: {
-        defaultSrc: ["'self'"], scriptSrc: ["'self'"], styleSrc: ["'self'"], imgSrc: ["'self'", 'data:'], connectSrc: ["'self'"],
+        defaultSrc: ["'self'"], scriptSrc: ["'self'"], styleSrc: ["'self'"], imgSrc: ["'self'", 'data:'], connectSrc: ["'self'"], workerSrc: ["'self'"], manifestSrc: ["'self'"],
         objectSrc: ["'none'"], frameAncestors: ["'none'"], baseUri: ["'self'"], formAction: ["'self'"],
       },
     },
@@ -64,6 +66,8 @@ export async function buildApp(opts: { logger?: boolean; rateLimit?: boolean } =
   await app.register(pcrRoutes);
   await app.register(reportRoutes);
   await app.register(adminRoutes);
+  await app.register(opsRoutes);
+  await app.register(privacyRoutes);
 
   app.get('/api/health', { config: { public: true } }, async () => {
     await q('select 1');

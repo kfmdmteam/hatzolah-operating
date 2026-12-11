@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { PCR_OUTCOMES } from '../../shared.ts';
-import { audit, bad, forbidden, HttpError, notFound, requireRole } from '../auth.ts';
+import { audit, bad, forbidden, has, hasEmergencyAccess, HttpError, isReviewer, notFound, requireRole } from '../auth.ts';
 import { decrypt, decryptJson, encrypt, encryptJson } from '../crypto.ts';
 import { notify, q, q1, tx } from '../db.ts';
 
@@ -67,10 +67,15 @@ async function load(req: FastifyRequest, id: string) {
             exists (select 1 from call_responders r where r.call_id = p.call_id and r.member_id = $2) as on_call
        from pcrs p join calls c on c.id = p.call_id join members m on m.id = p.author_id where p.id = $1`, [id, req.me.id]);
   if (!p) throw notFound();
-  const reviewer = req.me.role === 'admin' || req.me.role === 'supervisor';
+  const reviewer = isReviewer(req.me);
   // Minimum necessary: the crew on the call and clinical reviewers. Dispatchers do not read PCRs.
-  if (!reviewer && p.author_id !== req.me.id && !p.on_call) throw forbidden();
-  return { p, reviewer, canEdit: p.author_id === req.me.id && (p.status === 'draft' || p.status === 'returned') };
+  let emergency = false;
+  if (!reviewer && p.author_id !== req.me.id && !p.on_call) {
+    emergency = await hasEmergencyAccess(req.me, 'pcr', id);
+    if (!emergency) throw has(req.me, 'member', 'dispatcher')
+      ? new HttpError(403, 'You were not on this call. Emergency access requires a documented reason.', 'restricted') : forbidden();
+  }
+  return { p, reviewer, emergency, canEdit: p.author_id === req.me.id && (p.status === 'draft' || p.status === 'returned') };
 }
 
 export async function pcrRoutes(app: FastifyInstance) {
@@ -100,7 +105,7 @@ export async function pcrRoutes(app: FastifyInstance) {
          from calls c where c.id = $1`, [callId, req.me.id]);
     if (!call) throw notFound();
     if (call.status === 'cancelled') throw bad('Cancelled calls do not take a PCR');
-    if (!call.on_call && req.me.role !== 'admin' && req.me.role !== 'supervisor') throw forbidden();
+    if (!call.on_call && !isReviewer(req.me)) throw forbidden();
     const id = randomUUID();
     await tx(async (db) => {
       await db.query('insert into pcrs (id, call_id, author_id, data_enc) values ($1,$2,$3,$4)',
@@ -113,11 +118,11 @@ export async function pcrRoutes(app: FastifyInstance) {
 
   app.get('/api/pcrs/:id', async (req) => {
     const { id } = z.object({ id: uuid }).parse(req.params);
-    const { p, reviewer, canEdit } = await load(req, id);
+    const { p, reviewer, canEdit, emergency } = await load(req, id);
     const addenda = (await q(
       `select a.id, a.at, a.text_enc, m.unit_number from pcr_addenda a join members m on m.id = a.author_id where a.pcr_id = $1 order by a.id`, [id],
     )).map(({ text_enc, ...a }) => ({ ...a, text: decrypt(text_enc, id) }));
-    await audit(req, 'pcr.view', 'pcr', id);
+    await audit(req, emergency ? 'pcr.view.emergency' : 'pcr.view', 'pcr', id);
     return {
       id: p.id, call_id: p.call_id, call_number: p.call_number, nature: p.nature, call_at: p.call_at, status: p.status, version: p.version,
       author_id: p.author_id, author_unit: p.author_unit, updated_at: p.updated_at, submitted_at: p.submitted_at, reviewed_at: p.reviewed_at,
@@ -187,10 +192,17 @@ export async function pcrRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
+  app.post('/api/pcrs/:id/printed', async (req) => {
+    const { id } = z.object({ id: uuid }).parse(req.params);
+    await load(req, id);
+    await audit(req, 'pcr.print', 'pcr', id);
+    return { ok: true };
+  });
+
   app.delete('/api/pcrs/:id', async (req) => {
     const { id } = z.object({ id: uuid }).parse(req.params);
     const { p } = await load(req, id);
-    if (p.status !== 'draft' || (p.author_id !== req.me.id && req.me.role !== 'admin')) throw bad('Only your own drafts can be deleted');
+    if (p.status !== 'draft' || (p.author_id !== req.me.id && !has(req.me, 'admin'))) throw bad('Only your own drafts can be deleted');
     await tx(async (db) => {
       await db.query('delete from pcrs where id = $1', [id]);
       await audit(req, 'pcr.delete', 'pcr', id, { call_id: p.call_id }, db);

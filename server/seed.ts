@@ -8,14 +8,14 @@ import { migrate, pool, q, q1 } from './db.ts';
 await migrate();
 const demo = process.argv.includes('--demo');
 
-let admin = await q1(`select id, unit_number from members where role = 'admin' and active limit 1`);
+let admin = await q1(`select id, unit_number from members where 'admin' = any(roles) and active limit 1`);
 if (admin) {
   console.log(`An admin account already exists (unit ${admin.unit_number}); not creating another.`);
 } else {
   const unit = process.env.ADMIN_UNIT ?? 'ADMIN';
   const password = tempPassword();
   admin = await q1(
-    `insert into members (unit_number, first_name, last_name, role, cert_level, password_hash) values ($1,'System','Administrator','admin','None',$2) returning id, unit_number`,
+    `insert into members (unit_number, first_name, last_name, roles, cert_level, password_hash) values ($1,'System','Administrator','{admin}','None',$2) returning id, unit_number`,
     [unit, await hashPassword(password)]);
   console.log(`\nAdmin account created.\n  Unit number:        ${unit}\n  Temporary password: ${password}\n\nYou will be asked to choose a new password at first sign-in. This password is not shown again.\n`);
 }
@@ -30,14 +30,15 @@ if (demo) {
     const hash = await hashPassword(password);
     const people = [
       ['D-1', 'Dina', 'Demo', 'dispatcher', 'None'], ['S-1', 'Shmuel', 'Sample', 'supervisor', 'Paramedic'],
+      ['B-1', 'Binyomin', 'Board', 'board', 'None'], ['V-1', 'Velvel', 'Service', 'service', 'None'], ['P-1', 'Pinchas', 'Privacy', 'privacy', 'None'],
       ...['Avi', 'Baruch', 'Chaim', 'Dovid', 'Eli', 'Feivel', 'Gedalya', 'Hershy', 'Itzik', 'Yanky', 'Kalman', 'Leib'].map(
         (n, i) => [`H-${10 + i}`, n, 'Example', 'member', i % 4 === 0 ? 'Paramedic' : 'EMT']),
     ];
     const members: string[] = [];
     for (const [unit, first, last, role, cert] of people) {
       const r = await q1(
-        `insert into members (unit_number, first_name, last_name, phone, role, cert_level, cert_expires, cpr_expires, on_duty, password_hash)
-         values ($1,$2,$3,$4,$5,$6, current_date + $7::int, current_date + $8::int, $9, $10) returning id`,
+        `insert into members (unit_number, first_name, last_name, phone, roles, cert_level, cert_expires, cpr_expires, on_duty, password_hash)
+         values ($1,$2,$3,$4,array[$5],$6, current_date + $7::int, current_date + $8::int, $9, $10) returning id`,
         [unit, first, last, `555-01${String(rnd(100)).padStart(2, '0')}`, role, cert, rnd(700) - 20, rnd(700) + 10, role === 'member' && rnd(3) > 0, hash]);
       if (role === 'member') members.push(r.id);
     }
@@ -68,7 +69,27 @@ if (demo) {
           `insert into call_responders (call_id, member_id, status, dispatched_at, enroute_at, on_scene_at, cleared_at) values ($1,$2,'cleared',$3,$4,$5,$6)`,
           [id, m, t(5), t(roll + rnd(30)), t(scene + rnd(90)), t(done)]);
     }
-    console.log(`Demo data loaded. Demo accounts D-1 (dispatcher), S-1 (supervisor), H-10..H-21 (members)\n  share this temporary password: ${password}\n`);
+    // Stock: one cabinet per vehicle plus the garage, with typical BLS supplies.
+    const locs: string[] = [];
+    for (const v of await q('select id, call_sign from vehicles order by call_sign'))
+      locs.push((await q1('insert into stock_locations (name, vehicle_id) values ($1,$2) returning id', [v.call_sign, v.id])).id);
+    locs.push((await q1(`insert into stock_locations (name) values ('Main garage storeroom') returning id`)).id);
+    const supplies: [string, string, string, number][] = [
+      ['Oxygen cylinder (D)', 'Airway', 'each', 2], ['Adult BVM', 'Airway', 'each', 2], ['Pediatric BVM', 'Airway', 'each', 1], ['Non-rebreather mask, adult', 'Airway', 'each', 6],
+      ['Nasal cannula', 'Airway', 'each', 6], ['OPA set', 'Airway', 'set', 2], ['AED pads, adult', 'Cardiac', 'pair', 2], ['AED pads, pediatric', 'Cardiac', 'pair', 1],
+      ['Aspirin 81 mg', 'Medications', 'bottle', 1], ['Oral glucose', 'Medications', 'tube', 3], ['Epinephrine auto-injector, adult', 'Medications', 'each', 2],
+      ['Naloxone nasal 4 mg', 'Medications', 'each', 2], ['Trauma dressing', 'Trauma', 'each', 6], ['Tourniquet', 'Trauma', 'each', 2], ['Cervical collar, adjustable', 'Trauma', 'each', 3],
+      ['Gloves, large', 'PPE', 'box', 2], ['N95 mask', 'PPE', 'each', 10], ['OB kit', 'General', 'each', 1], ['Glucometer strips', 'General', 'vial', 1],
+    ];
+    for (const [name, category, unit, min] of supplies) {
+      const item = (await q1('insert into stock_items (name, category, unit) values ($1,$2,$3) returning id', [name, category, unit])).id;
+      for (const loc of locs) {
+        const garage = loc === locs.at(-1);
+        await q('insert into stock_levels (item_id, location_id, qty, min_qty, expires_on) values ($1,$2,$3,$4, case when $5 then current_date + $6::int end)',
+          [item, loc, garage ? min * 4 + rnd(6) : Math.max(0, min - 1 + rnd(3)), garage ? min * 2 : min, category === 'Medications' || category === 'Cardiac', rnd(500) - 20]);
+      }
+    }
+    console.log(`Demo data loaded. Demo accounts D-1 (dispatcher), S-1 (supervisor), B-1 (board), V-1 (service), P-1 (privacy officer), H-10..H-21 (members)\n  share this temporary password: ${password}\n`);
   }
 }
 await pool.end();

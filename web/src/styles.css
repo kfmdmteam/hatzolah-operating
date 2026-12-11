@@ -115,6 +115,17 @@ table.entry td { padding: .2rem; border: 0; min-width: 84px; } table.entry td.gr
   padding: .2rem .5rem; border-radius: 4px; font-size: .8rem; white-space: nowrap; z-index: 2; pointer-events: none; }
 .col:first-child::after { left: 0; transform: none; } .col:last-child::after { left: auto; right: 0; transform: none; }
 
+.actions.left { justify-content: flex-start; }
+.alert.notice { display: flex; gap: .6rem; align-items: center; margin-bottom: .8rem; background: var(--warn-bg); } .alert.notice button { margin-left: auto; }
+.login .card.widecard { max-width: 640px; }
+.policy { padding-left: 1.2rem; display: flex; flex-direction: column; gap: .5rem; margin: 0; }
+.roles { display: flex; flex-direction: column; gap: .45rem; border: 1px solid var(--line); border-radius: 6px; padding: .6rem .8rem; }
+.roles legend { font-size: .85rem; font-weight: 600; color: var(--muted); padding: 0 .3rem; } .roles .check { align-items: flex-start; }
+.channel { list-style: none; margin: 0 0 .5rem; padding: 0; max-height: 260px; overflow-y: auto; display: flex; flex-direction: column; gap: .35rem; }
+.channel li { display: flex; flex-direction: column; overflow-wrap: anywhere; } .channel li.dispatch { border-left: 3px solid var(--p3); padding-left: .4rem; }
+.channel li.urgent { border-left: 3px solid var(--p1); padding-left: .4rem; font-weight: 600; }
+.tile .actions { margin-top: .5rem; } .modal > h2 { margin-top: 1.2rem; }
+
 @media (max-width: 900px) {
   .board { grid-template-columns: 1fr; } .board aside { position: static; } .calls { grid-template-columns: 1fr; }
   .top nav { order: 3; flex-basis: 100%; } .brand { flex: 1; }

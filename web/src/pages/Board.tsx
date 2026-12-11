@@ -1,8 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { DISPOSITIONS, NATURES, STATUS_LABEL } from '../../../shared.ts';
 import { api, get, post } from '../api.ts';
-import { Err, Field, Loading, Modal, Priority, Status, fmtDur, fmtTime, isStaff, useAction, useAuth, useLoad, useNow } from '../ui.tsx';
+import { currentSubscription, pushSupported } from '../push.ts';
+import { Err, Field, Loading, Modal, Priority, Status, fmtDur, fmtTime, has, isStaff, useAction, useAuth, useLoad, useNow } from '../ui.tsx';
+
+const REQUESTS = ['ALS / paramedics', 'Police', 'Fire department', 'Additional units', 'Mutual aid ambulance'];
 
 const NEXT: Record<string, string[]> = {
   dispatched: ['enroute'], enroute: ['on_scene'], on_scene: ['transporting', 'cleared'], transporting: ['at_hospital'], at_hospital: ['cleared'], cleared: [],
@@ -118,7 +121,7 @@ export function ResponderRow({ call, r }: { call: any; r: any }) {
   );
 }
 
-function CallCard({ call, members }: { call: any; members: any[] }) {
+function CallCard({ call, members, vehicles }: { call: any; members: any[]; vehicles: any[] }) {
   const { me } = useAuth();
   const now = useNow();
   const act = useAction();
@@ -133,6 +136,7 @@ function CallCard({ call, members }: { call: any; members: any[] }) {
       <header>
         <Priority p={call.priority} />
         <h3>{call.nature}</h3>
+        {call.als_requested_at && <span className="chip p1">ALS</span>}
         <Status s={call.status} />
         <span className="timer" title="Time since call was created">{fmtDur(age)}</span>
       </header>
@@ -154,14 +158,27 @@ function CallCard({ call, members }: { call: any; members: any[] }) {
             <button key={s} className={s === 'cleared' ? '' : 'primary big'} disabled={act.busy}
               onClick={() => act.run(() => post(`/api/calls/${call.id}/responders/${me.id}/status`, { status: s }))}>{VERB[s]}</button>
           ))
-          : me.role !== 'dispatcher' && <button className="primary big" disabled={act.busy} onClick={() => act.run(() => post(`/api/calls/${call.id}/responders`, {}))}>I'm responding</button>}
+          : has(me, 'member') && <button className="primary big" disabled={act.busy} onClick={() => act.run(() => post(`/api/calls/${call.id}/responders`, {}))}>I'm responding</button>}
         {isStaff(me) && (
           <select aria-label="Assign a unit" value="" disabled={act.busy}
             onChange={(e) => e.target.value && act.run(() => post(`/api/calls/${call.id}/responders`, { member_id: e.target.value }))}>
             <option value="">Assign unit…</option>
-            {members.filter((m) => m.active && !onCall.has(m.id) && m.role !== 'dispatcher')
+            {members.filter((m) => m.active && !onCall.has(m.id) && m.roles.includes('member'))
               .sort((a, b) => Number(b.on_duty && !b.busy) - Number(a.on_duty && !a.busy) || a.unit_number.localeCompare(b.unit_number, undefined, { numeric: true }))
               .map((m) => <option key={m.id} value={m.id}>{m.unit_number} {m.first_name} {m.last_name}{m.busy ? ' (on a call)' : m.on_duty ? ' (available)' : ' (off duty)'}</option>)}
+          </select>
+        )}
+        {mine && vehicles.length > 0 && (
+          <select aria-label="My vehicle" value={mine.vehicle_id ?? ''} disabled={act.busy}
+            onChange={(e) => e.target.value && act.run(() => post(`/api/calls/${call.id}/responders/${me.id}/status`, { status: mine.status, vehicle_id: e.target.value }))}>
+            <option value="">My vehicle…</option>
+            {vehicles.filter((v) => v.in_service).map((v) => <option key={v.id} value={v.id}>{v.call_sign}</option>)}
+          </select>
+        )}
+        {(isStaff(me) || mine) && (
+          <select aria-label="Request help" value="" disabled={act.busy} onChange={(e) => e.target.value && act.run(() => post(`/api/calls/${call.id}/requests`, { kind: e.target.value }))}>
+            <option value="">Request…</option>
+            {REQUESTS.map((r) => <option key={r}>{r}</option>)}
           </select>
         )}
         {(isStaff(me) || mine) && <button onClick={() => setClosing(true)}>Close call…</button>}
@@ -171,12 +188,57 @@ function CallCard({ call, members }: { call: any; members: any[] }) {
   );
 }
 
+function Channel() {
+  const { me } = useAuth();
+  const { data, error } = useLoad(() => get('/api/messages'), [], ['messages']);
+  const [text, setText] = useState('');
+  const act = useAction();
+  const end = useRef<HTMLLIElement>(null);
+  const count = data?.messages.length ?? 0;
+  useEffect(() => { end.current?.scrollIntoView({ block: 'nearest' }); }, [count]);
+  const send = (urgent: boolean) => {
+    if (!text.trim()) return;
+    if (urgent && !confirm('Send this as an alert to every member\'s phone?')) return;
+    act.run(async () => { await post('/api/messages', { text, urgent }); setText(''); });
+  };
+  return (
+    <>
+      <h3 className="sub">Dispatch channel</h3>
+      <Err msg={error || act.error} />
+      <ul className="channel" aria-live="polite">
+        {data?.messages.map((m: any) => (
+          <li key={m.id} className={m.urgent ? 'urgent' : m.from_dispatch ? 'dispatch' : ''}>
+            <span className="muted small">{fmtTime(m.at)} <b>{m.unit_number}</b>{m.urgent && ' · ALERT'}</span>{m.text}
+          </li>
+        ))}
+        {data && !count && <li className="muted">No messages in the last 7 days.</li>}
+        <li ref={end} />
+      </ul>
+      <form className="row" onSubmit={(e) => { e.preventDefault(); send(false); }}>
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Message dispatch and members…" maxLength={1000} aria-label="Message" />
+        <button disabled={act.busy}>Send</button>
+        {isStaff(me) && <button type="button" className="danger" disabled={act.busy} onClick={() => send(true)} title="Also sends a notification to every member's phone">Alert all</button>}
+      </form>
+    </>
+  );
+}
+
+function AlertNudge() {
+  const [show, setShow] = useState(false);
+  useEffect(() => { if (pushSupported()) currentSubscription().then((s) => setShow(!s)).catch(() => {}); else setShow(true); }, []);
+  if (!show) return null;
+  return <div className="alert notice">This device is not receiving call alerts. <Link to="/account">Turn on alerts</Link><button className="ghost small" onClick={() => setShow(false)} aria-label="Dismiss">✕</button></div>;
+}
+
 export function Board() {
   const { me, reload: reloadMe } = useAuth();
   const calls = useLoad(() => get('/api/calls/active'), [], ['calls']);
   const roster = useLoad(() => get('/api/members'), [], ['members', 'calls']);
   const [creating, setCreating] = useState(false);
   const duty = useAction();
+  const { vehicles } = useLookups();
+  const desk: any[] = calls.data?.console ?? [];
+  const onDesk = desk.some((d) => d.unit_number === me.unit_number);
   const members: any[] = roster.data?.members ?? [];
   const setDuty = (id: string, on_duty: boolean) => duty.run(async () => {
     await api('PUT', `/api/members/${id}/duty`, { on_duty });
@@ -185,23 +247,29 @@ export function Board() {
   const meRow = members.find((m) => m.id === me.id);
   const onDuty = meRow?.on_duty ?? me.on_duty;
   const available = members.filter((m) => m.active && m.on_duty && !m.busy);
+  void api;
   const busy = members.filter((m) => m.active && m.busy);
   return (
     <div className="board">
       <section>
         <div className="bar">
           <h1>Active calls {calls.data && <span className="count">{calls.data.calls.length}</span>}</h1>
-          {isStaff(me) && <button className="primary" onClick={() => setCreating(true)}>+ New call</button>}
+          <div className="actions">
+            <span className={desk.length ? 'muted' : 'errtext'}>{desk.length ? `Dispatcher on desk: ${desk.map((d) => d.unit_number).join(', ')}` : 'No dispatcher signed on to the desk'}</span>
+            {has(me, 'dispatcher') && <button disabled={duty.busy} onClick={() => duty.run(() => post('/api/dispatch/console', { on: !onDesk }))}>{onDesk ? 'Sign off desk' : 'Sign on to desk'}</button>}
+            {isStaff(me) && <button className="primary" onClick={() => setCreating(true)}>+ New call</button>}
+          </div>
         </div>
+        {has(me, 'member') && <AlertNudge />}
         <Err msg={calls.error && `${calls.error} — showing the last data received.`} />
         {!calls.data ? !calls.error && <Loading /> : calls.data.calls.length === 0
           ? <div className="empty">No active calls.</div>
-          : <div className="calls">{calls.data.calls.map((c: any) => <CallCard key={c.id} call={c} members={members} />)}</div>}
+          : <div className="calls">{calls.data.calls.map((c: any) => <CallCard key={c.id} call={c} members={members} vehicles={vehicles} />)}</div>}
       </section>
       <aside>
         <div className="bar">
           <h2>Units</h2>
-          {me.role !== 'dispatcher' && <button className={onDuty ? '' : 'primary'} disabled={duty.busy} onClick={() => setDuty(me.id, !onDuty)}>{onDuty ? 'Go off duty' : "I'm available"}</button>}
+          {has(me, 'member') && <button className={onDuty ? '' : 'primary'} disabled={duty.busy} onClick={() => setDuty(me.id, !onDuty)}>{onDuty ? 'Go off duty' : "I'm available"}</button>}
         </div>
         <Err msg={duty.error || roster.error} />
         <h3 className="sub">Available <span className="count">{available.length}</span></h3>
@@ -217,6 +285,7 @@ export function Board() {
         </ul>
         <h3 className="sub">On a call <span className="count">{busy.length}</span></h3>
         <ul className="units">{busy.map((m) => <li key={m.id}><strong>{m.unit_number}</strong> <span>{m.first_name} {m.last_name}</span></li>)}</ul>
+        <Channel />
       </aside>
       {creating && <CallForm onClose={() => setCreating(false)} />}
     </div>

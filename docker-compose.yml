@@ -1,5 +1,8 @@
-# Single-server deployment. Put a TLS-terminating reverse proxy (Caddy, nginx, a cloud load balancer)
-# in front of port 3000 - the app must only ever be reached over HTTPS.
+# Complete single-server deployment: database, app, and Caddy, which obtains and renews the
+# HTTPS certificate for your domain automatically (Let's Encrypt).
+#
+# Before starting: point your domain's DNS A record at this server, open ports 80 and 443,
+# and fill in .env (DOMAIN, DB_PASSWORD, DATA_KEYS, VAPID keys). Then:  docker compose up -d --build
 services:
   db:
     image: postgres:16
@@ -19,9 +22,19 @@ services:
     environment:
       DATABASE_URL: postgres://ems:${DB_PASSWORD}@db:5432/ems
       DATA_KEYS: ${DATA_KEYS:?set DATA_KEYS in .env}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
       ORG_NAME: ${ORG_NAME:-Hatzolah}
       ORG_TZ: ${ORG_TZ:-America/New_York}
       TRUST_PROXY: "true"
-    ports: ["127.0.0.1:3000:3000"]
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [app]
+    ports: ["80:80", "443:443"]
+    command: caddy reverse-proxy --from ${DOMAIN:?set DOMAIN in .env} --to app:3000
+    volumes: [caddydata:/data]
 volumes:
   dbdata:
+  caddydata:

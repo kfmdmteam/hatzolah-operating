@@ -2,7 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { DISPOSITIONS, NATURES, RESPONDER_STATUSES, STATUS_LABEL } from '../../shared.ts';
-import { audit, bad, forbidden, isStaff, notFound, requireRole, type Me } from '../auth.ts';
+import { audit, bad, forbidden, HttpError, has, hasEmergencyAccess, isStaff, notFound, requireRole, seesCalls, type Me } from '../auth.ts';
+import { alertNewCall } from '../push.ts';
 import { config } from '../config.ts';
 import { decrypt, decryptJson, encrypt, encryptJson } from '../crypto.ts';
 import { notify, q, q1, tx, type Db } from '../db.ts';
@@ -46,9 +47,9 @@ async function recompute(db: Db, callId: string) {
 }
 
 const CALL_COLS = `c.id, c.call_number, c.created_at, c.priority, c.nature, c.zone, c.status, c.disposition, c.hospital_id,
-  c.dispatched_at, c.enroute_at, c.on_scene_at, c.transporting_at, c.at_hospital_at, c.closed_at, c.details_enc`;
+  c.als_requested_at, c.dispatched_at, c.enroute_at, c.on_scene_at, c.transporting_at, c.at_hospital_at, c.closed_at, c.details_enc`;
 
-async function hydrate(me: Me, calls: any[]) {
+async function hydrate(me: Me, calls: any[], force = false) {
   if (!calls.length) return [];
   const responders = await q(
     `select r.*, m.unit_number, m.first_name, m.last_name, m.cert_level, v.call_sign
@@ -58,7 +59,7 @@ async function hydrate(me: Me, calls: any[]) {
     const mine = responders.filter((r) => r.call_id === c.id);
     const open = c.status !== 'closed' && c.status !== 'cancelled';
     // Members hear active calls over the radio; closed calls are visible only to their own crew and staff.
-    const visible = isStaff(me) || open || mine.some((r) => r.member_id === me.id);
+    const visible = force || isStaff(me) || (has(me, 'member') && (open || mine.some((r) => r.member_id === me.id)));
     return { ...c, details: visible ? decryptJson(details_enc, c.id) : null, responders: mine };
   });
 }
@@ -66,7 +67,9 @@ async function hydrate(me: Me, calls: any[]) {
 export async function callRoutes(app: FastifyInstance) {
   // Live board: every open call.
   app.get('/api/calls/active', async (req) => ({
-    calls: await hydrate(req.me, await q(`select ${CALL_COLS} from calls c where ${OPEN} order by c.priority, c.created_at`)),
+    console: await q(`select m.unit_number, m.first_name, m.last_name, s.started_at from dispatch_shifts s join members m on m.id = s.member_id
+                       where s.ended_at is null order by s.started_at`),
+    calls: !seesCalls(req.me) ? [] : await hydrate(req.me, await q(`select ${CALL_COLS} from calls c where ${OPEN} order by c.priority, c.created_at`)),
   }));
 
   // History search. Members only ever see calls they responded to.
@@ -96,9 +99,10 @@ export async function callRoutes(app: FastifyInstance) {
 
   app.get('/api/calls/:id', async (req) => {
     const { id } = z.object({ id: uuid }).parse(req.params);
-    const [call] = await hydrate(req.me, await q(`select ${CALL_COLS} from calls c where c.id = $1`, [id]));
+    const emergency = await hasEmergencyAccess(req.me, 'call', id);
+    const [call] = await hydrate(req.me, await q(`select ${CALL_COLS} from calls c where c.id = $1`, [id]), emergency);
     if (!call) throw notFound();
-    if (!call.details) throw forbidden();
+    if (!call.details) throw seesCalls(req.me) ? new HttpError(403, 'You were not on this call. Emergency access requires a documented reason.', 'restricted') : forbidden();
     const events = (await q(
       `select e.id, e.at, e.kind, e.summary, e.note_enc, m.unit_number from call_events e
          left join members m on m.id = e.member_id where e.call_id = $1 order by e.id`, [id],
@@ -106,7 +110,7 @@ export async function callRoutes(app: FastifyInstance) {
     const pcrs = await q(
       `select p.id, p.status, p.updated_at, p.author_id, m.unit_number as author_unit from pcrs p
          join members m on m.id = p.author_id where p.call_id = $1 order by p.created_at`, [id]);
-    await audit(req, 'call.view', 'call', id);
+    await audit(req, emergency && !isStaff(req.me) ? 'call.view.emergency' : 'call.view', 'call', id);
     return { call, events, pcrs };
   });
 
@@ -125,6 +129,9 @@ export async function callRoutes(app: FastifyInstance) {
       await notify(db, 'calls');
       return r;
     });
+    // Alert phones after the call is safely stored; a failed alert must never fail the call.
+    alertNewCall({ id, call_number: row.call_number, priority: body.priority, nature: body.nature, details: body.details })
+      .catch((err) => req.log.error({ err: err.message }, 'call alert failed'));
     return row;
   });
 
@@ -153,8 +160,8 @@ export async function callRoutes(app: FastifyInstance) {
     await tx(async (db) => {
       const call = (await db.query(`select id from calls where id = $1 and ${OPEN} for update`, [id])).rows[0];
       if (!call) throw bad('Call not found or already closed');
-      const m = (await db.query('select unit_number from members where id = $1 and active', [memberId])).rows[0];
-      if (!m) throw bad('Member not found');
+      const m = (await db.query(`select unit_number from members where id = $1 and active and 'member' = any(roles)`, [memberId])).rows[0];
+      if (!m) throw bad(self ? 'Only responding members can go on a call' : 'That person is not a responding member');
       const status = self ? 'enroute' : 'dispatched';
       const ins = await db.query(
         `insert into call_responders (call_id, member_id, vehicle_id, status, enroute_at)
@@ -227,6 +234,23 @@ export async function callRoutes(app: FastifyInstance) {
         [id, body.cancel ? 'cancelled' : 'closed', body.cancel ? 'Cancelled' : body.disposition, body.cancel ? null : body.hospital_id ?? null]);
       await event(db, id, req.me, 'closed', body.cancel ? 'Call cancelled' : `Call closed - ${body.disposition}`);
       await audit(req, body.cancel ? 'call.cancel' : 'call.close', 'call', id, undefined, db);
+      await notify(db, 'calls');
+    });
+    return { ok: true };
+  });
+
+  // Requests for other resources. ALS is tracked for statistics; all are time-stamped on the timeline.
+  app.post('/api/calls/:id/requests', async (req) => {
+    const { id } = z.object({ id: uuid }).parse(req.params);
+    const { kind } = z.object({ kind: z.enum(['ALS / paramedics', 'Police', 'Fire department', 'Additional units', 'Mutual aid ambulance']) }).parse(req.body);
+    await tx(async (db) => {
+      const call = (await db.query(
+        `select exists (select 1 from call_responders r where r.call_id = c.id and r.member_id = $2 and r.status <> 'cleared') as on_call
+           from calls c where c.id = $1 and ${OPEN} for update of c`, [id, req.me.id])).rows[0];
+      if (!call) throw bad('Call not found or already closed');
+      if (!isStaff(req.me) && !call.on_call) throw forbidden();
+      if (kind === 'ALS / paramedics') await db.query('update calls set als_requested_at = coalesce(als_requested_at, now()) where id = $1', [id]);
+      await event(db, id, req.me, 'request', `${kind} requested`);
       await notify(db, 'calls');
     });
     return { ok: true };
