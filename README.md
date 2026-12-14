@@ -60,7 +60,7 @@ You need a Convex account and a Vercel account. **Sign a BAA with each before re
    npx convex env set --prod ORG_NAME "Your Hatzolah"
    ```
    **Save a copy of `DATA_KEYS` in a password manager.** If it is lost, the patient data cannot be recovered.
-3. **Create the Vercel project** from this repository with **Root Directory = `hatzolah-ems`**. Add one environment variable: `CONVEX_DEPLOY_KEY` (Convex dashboard → Settings → Deploy keys → Production). `vercel.json` does the rest: each deploy pushes the backend, then builds the client against it.
+3. **Create the Vercel project** from this repository (leave Root Directory at the default). Add one environment variable: `CONVEX_DEPLOY_KEY` (Convex dashboard → Settings → Deploy keys → Production). `vercel.json` does the rest: each deploy pushes the backend, then builds the client against it.
 4. **Create the first administrator:** `npx convex run --prod seed:admin` prints a one-time password.
 5. Sign in, choose a password, set up two-step verification, add members under Admin.
 
