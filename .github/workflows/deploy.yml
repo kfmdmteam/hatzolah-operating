@@ -1,0 +1,96 @@
+# Test, then deploy to production on every push to main (or by hand from the Actions tab).
+#
+# Vercel's own git-push builds can be held for manual authorization for pushes from this GitHub account,
+# so this workflow deploys with a token instead. The build itself runs on Vercel: it pushes the Convex
+# backend first (vercel.json: `npx convex deploy --cmd 'npm run build'`), then builds the web client against it.
+#
+# Repository secrets required (Settings -> Secrets and variables -> Actions):
+#   VERCEL_TOKEN        Vercel -> Account Settings -> Tokens
+#   CONVEX_DEPLOY_KEY   Convex dashboard -> production deployment -> Settings -> Deploy keys
+# Optional repository variables, to pin the Vercel team and project instead of using the token's default team
+# and the project name "hatzolah-operating":
+#   VERCEL_ORG_ID, VERCEL_PROJECT_ID
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: production
+  cancel-in-progress: false   # never abandon a deploy half way: backend and client must stay in step
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  deploy:
+    needs: test                # nothing reaches production unless the type check and every test pass
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
+      VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Check that the deploy secrets exist
+        run: |
+          missing=""
+          [ -n "$VERCEL_TOKEN" ] || missing="$missing VERCEL_TOKEN"
+          [ -n "$CONVEX_DEPLOY_KEY" ] || missing="$missing CONVEX_DEPLOY_KEY"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secret(s):$missing. Add them under Settings -> Secrets and variables -> Actions, then re-run this workflow."
+            exit 1
+          fi
+
+      # Without the encryption key the app cannot store a call. Refuse to deploy rather than ship something that fails at the first call.
+      - name: Check that the encryption key is set on the Convex deployment
+        run: |
+          if ! npx convex env get DATA_KEYS > /dev/null 2>&1 || [ -z "$(npx convex env get DATA_KEYS 2>/dev/null)" ]; then
+            echo "::error::DATA_KEYS is not set on the Convex production deployment. Set it in the Convex dashboard (Settings -> Environment variables); the README shows how to generate it. Keep a copy in a password manager."
+            exit 1
+          fi
+
+      - name: Link the Vercel project (only when no project id is pinned)
+        if: ${{ vars.VERCEL_PROJECT_ID == '' }}
+        run: |
+          unset VERCEL_ORG_ID VERCEL_PROJECT_ID
+          npx vercel@latest link --yes --project hatzolah-operating --token "$VERCEL_TOKEN"
+
+      - name: Deploy (backend first, then the client; build runs on Vercel)
+        run: |
+          if [ -z "$VERCEL_PROJECT_ID" ]; then unset VERCEL_ORG_ID VERCEL_PROJECT_ID; fi
+          url=$(npx vercel@latest deploy --prod --yes --token "$VERCEL_TOKEN" --build-env CONVEX_DEPLOY_KEY="$CONVEX_DEPLOY_KEY")
+          echo "Deployed: $url"
+          echo "### Deployed to $url" >> "$GITHUB_STEP_SUMMARY"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+        id: deploy
+
+      - name: Check the live site answers
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' -L "${{ steps.deploy.outputs.url }}")
+          echo "HTTP $code"
+          # 200 = public; 401 = Vercel deployment protection is on for this URL (the production domain is still served)
+          [ "$code" = "200" ] || [ "$code" = "401" ] || { echo "::error::The deployed site did not answer (HTTP $code)"; exit 1; }
