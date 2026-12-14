@@ -1,4 +1,5 @@
 import { useClerk } from '@clerk/react';
+import QRCode from 'qrcode';
 import { useEffect, useState } from 'react';
 import { ROLE_INFO } from '../../../shared.ts';
 import { act as callAction, api, mut, useQ } from '../api.ts';
@@ -7,7 +8,7 @@ import { Err, Field, Modal, fmtDateTime, has, useAction, useAuth } from '../ui.t
 
 export function TwoStep() {
   const { me, reload } = useAuth();
-  const [setup, setSetup] = useState<{ secret: string; uri: string }>();
+  const [setup, setSetup] = useState<{ secret: string; uri: string; qr: string }>();
   const [code, setCode] = useState('');
   const act = useAction();
   return (
@@ -21,16 +22,17 @@ export function TwoStep() {
         </form>
       ) : setup ? (
         <form className="stack" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await mut(api.auth.totpEnable, { code }); setSetup(undefined); setCode(''); await reload(); }); }}>
-          <p>In your authenticator app (Google Authenticator, Authy, 1Password…), add an account and enter this key by hand:</p>
+          <p>Open your authenticator app (Google Authenticator, Authy, 1Password…), choose <b>Scan a QR code</b> and point the phone at this:</p>
+          <img src={setup.qr} width={220} height={220} alt="QR code for your authenticator app" />
+          <p className="muted small">On the phone that has the app? <a href={setup.uri}>Tap here to add it</a>. Cannot scan? Enter this key by hand:</p>
           <code className="secret">{setup.secret.match(/.{1,4}/g)!.join(' ')}</code>
-          <p className="muted small">Or open this link on the phone that has the app: <a href={setup.uri}>add to authenticator</a></p>
           <Field label="6-digit code shown in the app"><input value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" required /></Field>
           <button className="primary" disabled={act.busy}>Confirm and turn on</button>
         </form>
       ) : (
         <>
           <p className="muted">Adds a one-time code from your phone to every sign-in.</p>
-          <button className="primary" disabled={act.busy} onClick={() => act.run(async () => setSetup(await callAction(api.auth.totpSetup)))}>Set up</button>
+          <button className="primary" disabled={act.busy} onClick={() => act.run(async () => { const s = await callAction(api.auth.totpSetup); setSetup({ ...s, qr: await QRCode.toDataURL(s.uri, { margin: 2, width: 220 }) }); })}>Set up</button>
         </>
       )}
     </div>
