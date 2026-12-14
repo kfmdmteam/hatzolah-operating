@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { CME_CATEGORIES, CREDENTIAL_KINDS } from '../../../shared.ts';
+import { CREDENTIAL_KINDS } from '../../../shared.ts';
 import { api, mut, useQ } from '../api.ts';
-import { Table, Err, Field, Loading, fmtDate, has, today, useAction, useAuth } from '../ui.tsx';
+import { Table, Err, Field, fmtDate, has, today, useAction, useAuth } from '../ui.tsx';
+import { Classes, MyCme, Oversight } from './Cme.tsx';
 
 export function Credentials({ memberId, manage }: { memberId: string; manage: boolean }) {
   const { data, error } = useQ(api.ops.credentials, { member_id: memberId as any });
@@ -40,77 +41,31 @@ export function Credentials({ memberId, manage }: { memberId: string; manage: bo
 
 export function Training() {
   const { me } = useAuth();
-  const overseer = has(me, 'admin', 'supervisor', 'board');
-  const manager = has(me, 'admin', 'supervisor');
-  const [from, setFrom] = useState(`${new Date().getFullYear() - 2}-01-01`);
-  const [who, setWho] = useState('');
-  const { data, error } = useQ(api.ops.cme, { from, member_id: overseer && who ? (who as any) : undefined });
-  const blank = { completed_on: today(), topic: '', category: 'General', hours: '', provider: '' };
-  const [f, setF] = useState(blank);
-  const act = useAction();
-  const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
-  const target = overseer ? who || (has(me, 'member') ? me.id : '') : me.id;
-  const add = (e: React.FormEvent) => {
-    e.preventDefault();
-    act.run(async () => { await mut(api.ops.addCme, { ...f, hours: Number(f.hours), member_id: manager && who ? (who as any) : undefined }); setF(blank); });
-  };
-  const mine = data?.records.filter((r: any) => !overseer || !who || r.member_id === who) ?? [];
-  const sum = mine.reduce((a: number, r: any) => a + Number(r.hours), 0);
+  const overseer = has(me, 'admin', 'supervisor', 'board'), manager = has(me, 'admin', 'supervisor'), responder = has(me, 'member');
+  const tabs = [responder && 'mine', 'classes', overseer && 'oversight'].filter(Boolean) as string[];
+  const [tab, setTab] = useState(overseer && !responder ? 'oversight' : tabs[0]);
+  const [open, setOpen] = useState<string>(); // a member opened from the roster
+  const label: Record<string, string> = { mine: 'My CME', classes: 'Classes', oversight: 'Roster & review' };
   return (
     <div className="stack">
-      <h1>Training &amp; certificates</h1>
-      <Err msg={error || act.error} />
-      <div className="filters">
-        <Field label="Count hours since"><input type="date" value={from} onChange={(e) => e.target.value && setFrom(e.target.value)} /></Field>
-        {overseer && data && (
-          <Field label="Member"><select value={who} onChange={(e) => setWho(e.target.value)}><option value="">Everyone</option>{data.totals.map((t: any) => <option key={t.id} value={t.id}>{t.unit_number} {t.name}</option>)}</select></Field>
-        )}
+      <div className="bar">
+        <div><p className="eyebrow">Training</p><h1>CME &amp; certificates</h1></div>
+        <div className="tabs" aria-label="Training views">
+          {tabs.map((t) => <button key={t} aria-pressed={tab === t && !open} className={tab === t && !open ? 'on' : ''} onClick={() => { setOpen(undefined); setTab(t); }}>{label[t]}</button>)}
+        </div>
       </div>
-      {!data ? !error && <Loading /> : (
+      {open ? (
         <>
-          {overseer && !who && (
-            <section className="card">
-              <h2>CME hours by member</h2>
-              <div className="tablewrap">
-                <Table>
-                  <thead><tr><th>Unit</th><th>Name</th><th>Level</th><th>Certification expires</th><th className="num">Hours logged</th><th className="num">Verified</th></tr></thead>
-                  <tbody>{data.totals.map((t: any) => <tr key={t.id}><td><b>{t.unit_number}</b></td><td>{t.name}</td><td>{t.cert_level}</td><td>{fmtDate(t.cert_expires)}</td><td className="num">{t.hours}</td><td className="num">{t.verified}</td></tr>)}</tbody>
-                </Table>
-              </div>
-            </section>
-          )}
-          {target && <section className="card"><h2>Certificates{overseer && who ? '' : ' (mine)'}</h2><Credentials memberId={target} manage={manager} /></section>}
-          <section className="card stack">
-            <h2>CME record <span className="muted small">{sum} hours since {fmtDate(from)}</span></h2>
-            <div className="tablewrap">
-              <Table>
-                <thead><tr>{overseer && <th>Unit</th>}<th>Date</th><th>Topic</th><th>Category</th><th>Provider</th><th className="num">Hours</th><th>Verified</th><th /></tr></thead>
-                <tbody>
-                  {mine.map((r: any) => (
-                    <tr key={r.id}>{overseer && <td><b>{r.unit_number}</b></td>}<td>{fmtDate(r.completed_on)}</td><td>{r.topic}</td><td>{r.category}</td><td>{r.provider || '—'}</td><td className="num">{Number(r.hours)}</td>
-                      <td>{r.verifier ? `by ${r.verifier}` : <span className="muted">Not yet</span>}</td>
-                      <td>
-                        {manager && !r.verifier && r.member_id !== me.id && <button className="small" disabled={act.busy} onClick={() => act.run(async () => { await mut(api.ops.verifyCme, { id: r.id }); })}>Verify</button>}
-                        {(manager || (r.member_id === me.id && !r.verifier)) && <button className="small ghost" disabled={act.busy} onClick={() => { if (confirm('Remove this entry?')) act.run(async () => { await mut(api.ops.removeCme, { id: r.id }); }); }}>Remove</button>}
-                      </td></tr>
-                  ))}
-                  {!mine.length && <tr><td colSpan={8} className="muted">No CME recorded in this period.</td></tr>}
-                </tbody>
-              </Table>
-            </div>
-            {(has(me, 'member') || (manager && who)) && (
-              <form className="filters" onSubmit={add}>
-                <Field label="Date completed"><input type="date" value={f.completed_on} max={today()} onChange={set('completed_on')} required /></Field>
-                <Field label="Topic"><input value={f.topic} onChange={set('topic')} required /></Field>
-                <Field label="Category"><select value={f.category} onChange={set('category')}>{CME_CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select></Field>
-                <Field label="Hours"><input type="number" min={0.25} step={0.25} max={100} value={f.hours} onChange={set('hours')} required /></Field>
-                <Field label="Provider / instructor"><input value={f.provider} onChange={set('provider')} /></Field>
-                <button className="primary" disabled={act.busy}>{manager && who && who !== me.id ? 'Add for this member' : 'Log my hours'}</button>
-              </form>
-            )}
-          </section>
+          <div className="actions left"><button onClick={() => setOpen(undefined)}>← Back to roster</button></div>
+          <MyCme memberId={open} manage={manager} />
+          <section className="card"><h2>Certificates</h2><Credentials memberId={open} manage={manager} /></section>
         </>
-      )}
+      ) : tab === 'mine' ? (
+        <>
+          <MyCme manage={manager} />
+          <section className="card"><h2>My certificates</h2><Credentials memberId={me.id} manage={manager} /></section>
+        </>
+      ) : tab === 'classes' ? <Classes /> : <Oversight onOpen={setOpen} />}
     </div>
   );
 }

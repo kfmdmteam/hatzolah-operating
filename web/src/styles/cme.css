@@ -1,0 +1,28 @@
+/* CME: progress meters, standing chips, class cards */
+.chip.cme-ok { color: var(--ok); background: var(--ok-bg); border-color: currentColor; }
+.chip.cme-warn { color: var(--warning); background: var(--warn-bg); border-color: currentColor; }
+.chip.cme-bad { color: var(--danger); background: var(--err-bg); border-color: currentColor; }
+.chip.cme-neutral { color: var(--muted); }
+.meter { display: grid; gap: .35rem; }
+.meter-head { display: flex; justify-content: space-between; gap: 1rem; font-size: var(--text-sm); }
+.meter-track { display: flex; height: 12px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); overflow: hidden; }
+.meter-done { background: var(--ok); transition: width var(--motion) var(--ease); }
+.meter-pending { background: repeating-linear-gradient(135deg, var(--warning) 0 6px, transparent 6px 10px); opacity: .7; }
+.class-list { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); }
+.class-card { display: grid; gap: .6rem; align-content: start; }
+.class-card header, .class-card footer { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; }
+.class-card h2 { margin: 0; }
+.class-card footer { align-items: center; border-top: 1px solid var(--line); padding-top: .75rem; }
+tr.inactive td { color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { .meter-done { transition: none; } }
+
+/* Phones: one compact header row instead of a stacked block, so the first screen is content. */
+@media (max-width: 760px) {
+  .top { padding: .5rem .75rem; gap: .5rem; flex-wrap: nowrap; }
+  .top .nav-caption, .top .brand small, .top .theme-control > span, .top .who small { display: none; }
+  .top .user-area { width: auto; flex: 0 0 auto; gap: .4rem; }
+  .top .who > span:not(.avatar) { display: none; }
+  .top .theme-control select { min-height: 40px; max-width: 5.5rem; }
+  .top .user-area > .ghost, .top > .ghost { min-height: 40px; padding-inline: .6rem; white-space: nowrap; }
+}
+@media (max-width: 760px) { .tiles { grid-template-columns: 1fr 1fr; gap: .6rem; } .tile { padding: .9rem; } .tile strong { font-size: 1.35rem; } }

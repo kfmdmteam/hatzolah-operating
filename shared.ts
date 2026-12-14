@@ -56,3 +56,7 @@ export const CERT_LEVELS = ['EMT', 'AEMT', 'Paramedic', 'Driver', 'None'] as con
 export const STOCK_REASONS = ['restock', 'used', 'expired', 'count', 'transfer', 'damaged'] as const;
 export const CREDENTIAL_KINDS = ['State EMT card', 'Paramedic license', 'CPR / BLS', 'ACLS', 'PALS', 'EVOC / CEVO (driver)', "Driver's license", 'HIPAA training', 'Infection control / OSHA', 'Other'] as const;
 export const CME_CATEGORIES = ['Airway / respiratory', 'Cardiology', 'Trauma', 'Medical', 'Pediatrics / OB', 'Operations', 'Skills / practical', 'General'] as const;
+// Starting points only (the NREMT national model: hours per two-year cycle). Supervisors set the real numbers under Training > Requirements.
+export const CME_DEFAULTS: Record<string, { cycle_months: number; total_hours: number }> = {
+  EMT: { cycle_months: 24, total_hours: 40 }, AEMT: { cycle_months: 24, total_hours: 50 }, Paramedic: { cycle_months: 24, total_hours: 60 },
+};

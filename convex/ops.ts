@@ -1,8 +1,8 @@
-// Day-to-day operations: dispatch channel, lookups, fleet, stock, certificates, CME.
+// Day-to-day operations: dispatch channel, lookups, fleet, stock, certificates. (CME lives in cme.ts.)
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { mutation, query } from "./_generated/server";
-import { CME_CATEGORIES, CREDENTIAL_KINDS, STOCK_REASONS, VEHICLE_LOG_KINDS } from "../shared";
+import { CREDENTIAL_KINDS, STOCK_REASONS, VEHICLE_LOG_KINDS } from "../shared";
 import { audit, bad, forbidden, guard, has, isStaff, notFound, seesCalls } from "./lib/access";
 import { decrypt, encrypt } from "./lib/crypto";
 import { DAY, MAX_MEMBERS } from "./lib/limits";
@@ -239,61 +239,3 @@ export const removeCredential = mutation({
   },
 });
 
-// ---- CME. Members log their own hours; a supervisor verifies them. Verified entries are locked to the member.
-export const cme = query({
-  args: { token: v.string(), member_id: v.optional(v.id("members")), from: v.optional(v.string()) },
-  handler: async (ctx, a) => {
-    const { me } = await guard(ctx, a.token);
-    const overseer = has(me, 'admin', 'supervisor', 'board');
-    const who = overseer ? a.member_id : me.id;
-    const from = a.from && isDate(a.from) ? a.from : `${new Date().getUTCFullYear() - 2}-01-01`;
-    const rows = who ? await ctx.db.query("cme_records").withIndex("by_member", (q) => q.eq("member_id", who).gte("completed_on", from)).order("desc").take(1000)
-      : await ctx.db.query("cme_records").withIndex("by_date", (q) => q.gte("completed_on", from)).order("desc").take(5000);
-    const members = overseer ? (await ctx.db.query("members").take(MAX_MEMBERS)).filter((m) => m.active && m.roles.includes('member')) : [];
-    const unit = new Map<string, string>();
-    for (const r of rows) for (const id of [r.member_id, r.verified_by]) if (id && !unit.has(id)) unit.set(id, (await ctx.db.get(id))?.unit_number ?? '?');
-    const sum = (id: string, verified: boolean) => rows.filter((r) => r.member_id === id && (!verified || r.verified_by)).reduce((x, r) => x + r.hours, 0);
-    return {
-      from,
-      records: rows.slice(0, 1000).map((r) => ({ id: r._id, member_id: r.member_id, completed_on: r.completed_on, topic: r.topic, category: r.category, hours: r.hours, provider: r.provider, unit_number: unit.get(r.member_id), verifier: r.verified_by ? unit.get(r.verified_by) : null })),
-      totals: members.map((m) => ({ id: m._id, unit_number: m.unit_number, name: `${m.first_name} ${m.last_name}`, cert_level: m.cert_level, cert_expires: m.cert_expires, hours: who && who !== m._id ? null : sum(m._id, false), verified: who && who !== m._id ? null : sum(m._id, true) }))
-        .sort((x, y) => x.unit_number.localeCompare(y.unit_number, undefined, { numeric: true })),
-    };
-  },
-});
-export const addCme = mutation({
-  args: { token: v.string(), member_id: v.optional(v.id("members")), completed_on: v.string(), topic: v.string(), category: v.string(), hours: v.number(), provider: v.optional(v.string()) },
-  handler: async (ctx, a) => {
-    const { me } = await guard(ctx, a.token);
-    const manager = has(me, 'admin', 'supervisor'), who = a.member_id ?? me.id;
-    if (who !== me.id && !manager) forbidden();
-    if (!(await ctx.db.get(who))) bad('Member not found');
-    if (!isDate(a.completed_on) || !a.completed_on || a.completed_on > new Date(Date.now() + DAY).toISOString().slice(0, 10)) bad('Check the completion date');
-    if (!(CME_CATEGORIES as readonly string[]).includes(a.category) || !(a.hours > 0 && a.hours <= 100)) bad('Check the category and hours');
-    await ctx.db.insert("cme_records", { member_id: who, completed_on: a.completed_on, topic: t(a.topic, 200, 'Topic', true), category: a.category, hours: Math.round(a.hours * 100) / 100, provider: t(a.provider, 120, 'Provider'), verified_by: manager && who !== me.id ? me.id : undefined });
-    return null;
-  },
-});
-export const verifyCme = mutation({
-  args: { token: v.string(), id: v.id("cme_records") },
-  handler: async (ctx, a) => {
-    const { me } = await guard(ctx, a.token, { roles: ['admin', 'supervisor'] });
-    const r = await ctx.db.get(a.id);
-    if (!r || r.verified_by) bad('Already verified');
-    if (r!.member_id === me.id) bad('This is your own entry - someone else must verify it');
-    await ctx.db.patch(a.id, { verified_by: me.id });
-    await audit(ctx, me, 'cme.verified', 'member', r!.member_id);
-    return null;
-  },
-});
-export const removeCme = mutation({
-  args: { token: v.string(), id: v.id("cme_records") },
-  handler: async (ctx, a) => {
-    const { me } = await guard(ctx, a.token);
-    const r = await ctx.db.get(a.id);
-    if (!r) notFound();
-    if (!has(me, 'admin', 'supervisor') && (r!.member_id !== me.id || r!.verified_by)) bad('Verified entries can only be removed by a supervisor');
-    await ctx.db.delete(a.id);
-    return null;
-  },
-});

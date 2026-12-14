@@ -102,8 +102,19 @@ export default defineSchema({
 
   credentials: defineTable({ member_id: v.id("members"), kind: v.string(), number: v.string(), issued_on: v.optional(v.string()), expires_on: v.optional(v.string()), notes: v.string() })
     .index("by_member", ["member_id"]).index("by_expiry", ["expires_on"]),
-  cme_records: defineTable({ member_id: v.id("members"), completed_on: v.string(), topic: v.string(), category: v.string(), hours: v.number(), provider: v.string(), verified_by: v.optional(v.id("members")) })
-    .index("by_member", ["member_id", "completed_on"]).index("by_date", ["completed_on"]),
+  // CME. A record counts toward recertification only once verified. Records created by completing a class carry class_id.
+  cme_records: defineTable({
+    member_id: v.id("members"), completed_on: v.string(), topic: v.string(), category: v.string(), hours: v.number(), provider: v.string(),
+    verified_by: v.optional(v.id("members")), rejected_by: v.optional(v.id("members")), review_note: v.optional(v.string()),
+    proof: v.optional(v.id("_storage")), class_id: v.optional(v.id("cme_classes")),
+  }).index("by_member", ["member_id", "completed_on"]).index("by_date", ["completed_on"]),
+  cme_requirements: defineTable({ cert_level: v.string(), cycle_months: v.number(), total_hours: v.number(), categories: v.array(v.object({ k: v.string(), n: v.number() })) }).index("by_level", ["cert_level"]),
+  cme_classes: defineTable({
+    starts_at: v.number(), topic: v.string(), category: v.string(), hours: v.number(), instructor: v.string(), location: v.string(), notes: v.string(),
+    capacity: v.optional(v.number()), status: v.union(v.literal("scheduled"), v.literal("completed"), v.literal("cancelled")), created_by: v.id("members"),
+  }).index("by_start", ["starts_at"]),
+  cme_signups: defineTable({ class_id: v.id("cme_classes"), member_id: v.id("members"), at: v.number(), attended: v.optional(v.boolean()) })
+    .index("by_class", ["class_id"]).index("by_member", ["member_id"]),
 
   // Pre-aggregated, de-identified statistics. Updated in the same transaction as the event they count,
   // so reports read a fixed, small number of documents no matter how many calls exist.

@@ -20,6 +20,7 @@ import { Reports } from './pages/Reports.tsx';
 import './styles.css';
 import './styles/design.css';
 import './styles/responsive.css';
+import './styles/cme.css';
 import { Brand, ThemeControl, NavIcon } from './shell.tsx';
 import { AuthCtx, Err, Loading, Field, fmtDateTime, fmtTime, has, isReviewer, seesCalls, useAction, type Me } from './ui.tsx';
 
@@ -175,7 +176,7 @@ function App() {
           {seesCalls(me) && <NavLink to="/calls"><NavIcon name="calls" /><span>Calls</span></NavLink>}
           {has(me, 'member', 'supervisor', 'admin') && <NavLink to="/pcrs"><NavIcon name="reports" /><span>Patient reports</span></NavLink>}
           <NavLink to="/fleet"><NavIcon name="fleet" /><span>Fleet &amp; stock</span></NavLink>
-          <NavLink to="/training"><NavIcon name="training" /><span>Training</span></NavLink>
+          <NavLink to="/training"><NavIcon name="training" /><span>Training &amp; CME</span></NavLink>
           {stats && <NavLink to="/stats"><NavIcon name="stats" /><span>Statistics</span></NavLink>}
           {privacy && <NavLink to="/privacy"><NavIcon name="privacy" /><span>Privacy</span></NavLink>}
           {has(me, 'admin') && <NavLink to="/admin"><NavIcon name="admin" /><span>Admin</span></NavLink>}

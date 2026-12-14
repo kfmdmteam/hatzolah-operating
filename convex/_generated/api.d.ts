@@ -10,6 +10,7 @@
 
 import type * as auth from "../auth.js";
 import type * as calls from "../calls.js";
+import type * as cme from "../cme.js";
 import type * as crons from "../crons.js";
 import type * as lib_access from "../lib/access.js";
 import type * as lib_crypto from "../lib/crypto.js";
@@ -36,6 +37,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   auth: typeof auth;
   calls: typeof calls;
+  cme: typeof cme;
   crons: typeof crons;
   "lib/access": typeof lib_access;
   "lib/crypto": typeof lib_crypto;

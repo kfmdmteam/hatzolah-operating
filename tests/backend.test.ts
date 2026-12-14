@@ -447,13 +447,54 @@ describe("operations", () => {
     expect((await t.query(api.ops.credentials, { token: tok.H1, member_id: ids.H1 })).credentials).toHaveLength(1);
     expect(await code(t.query(api.ops.credentials, { token: tok.H1, member_id: ids.S1 }))).toBe('forbidden');
     expect((await t.query(api.stats.compliance, { token: tok.B1 })).credentials[0].unit_number).toBe('H1');
-    const cme = { completed_on: '2026-03-01', topic: 'Airway management refresher', category: 'Airway / respiratory', hours: 2.5 };
-    await t.mutation(api.ops.addCme, { token: tok.H1, ...cme });
-    expect(await code(t.mutation(api.ops.addCme, { token: tok.H1, ...cme, member_id: ids.S1 }))).toBe('forbidden');
-    const rec = (await t.query(api.ops.cme, { token: tok.H1, from: '2026-01-01' })).records[0];
-    expect(rec.verifier).toBeNull();
-    await t.mutation(api.ops.verifyCme, { token: tok.S1, id: rec.id });
-    expect(await code(t.mutation(api.ops.removeCme, { token: tok.H1, id: rec.id }))).toBe('bad_request');
-    expect((await t.query(api.ops.cme, { token: tok.B1, from: '2026-01-01' })).totals.find((r) => r.unit_number === 'H1')).toMatchObject({ hours: 2.5, verified: 2.5 });
+  });
+
+  test("CME: only verified hours in the cycle count; review, requirements, classes", async () => {
+    const { t, ids, tok } = await world();
+    const today = new Date().toISOString().slice(0, 10), monthsAgo = (n: number) => new Date(Date.now() - n * 30.5 * 86_400_000).toISOString().slice(0, 10);
+    await t.run((ctx) => ctx.db.patch(ids.H1, { cert_expires: new Date(Date.now() + 200 * 86_400_000).toISOString().slice(0, 10) }));
+    const rec = { topic: 'Airway management refresher', category: 'Airway / respiratory', hours: 2.5 };
+    await t.mutation(api.cme.addRecord, { token: tok.H1, ...rec, completed_on: monthsAgo(1) });
+    await t.mutation(api.cme.addRecord, { token: tok.H1, ...rec, completed_on: monthsAgo(30), topic: 'Too old to count' }); // before this cycle
+    expect(await code(t.mutation(api.cme.addRecord, { token: tok.H1, ...rec, completed_on: today, member_id: ids.S1 }))).toBe('forbidden');
+    expect(await code(t.query(api.cme.mine, { token: tok.H1, member_id: ids.H2 }))).toBe('forbidden');
+    expect(await code(t.query(api.cme.roster, { token: tok.H1 }))).toBe('forbidden');
+    let mine = await t.query(api.cme.mine, { token: tok.H1 });
+    expect(mine.standing).toMatchObject({ required: 40, verified: 0, pending: 2.5, remaining: 40, status: 'in_progress' }); // EMT default; unverified hours do not count
+    const [fresh, old] = [mine.records.find((r) => r.in_cycle)!, mine.records.find((r) => !r.in_cycle)!];
+    expect(await code(t.mutation(api.cme.review, { token: tok.S1, id: old.id, approve: false }))).toBe('bad_request'); // a rejection needs a reason
+    await t.mutation(api.cme.review, { token: tok.S1, id: old.id, approve: false, note: 'No certificate attached' });
+    await t.mutation(api.cme.review, { token: tok.S1, id: fresh.id, approve: true });
+    expect(await code(t.mutation(api.cme.review, { token: tok.S1, id: fresh.id, approve: true }))).toBe('bad_request');
+    expect(await code(t.mutation(api.cme.removeRecord, { token: tok.H1, id: fresh.id }))).toBe('bad_request'); // verified entries are locked to the member
+    // Requirements: only supervisors and admins; category minimums are tracked separately.
+    const req = { cert_level: 'EMT', cycle_months: 24, total_hours: 6, categories: [{ k: 'Trauma', n: 2 }] };
+    expect(await code(t.mutation(api.cme.setRequirement, { token: tok.B1, ...req }))).toBe('forbidden');
+    expect(await code(t.mutation(api.cme.setRequirement, { token: tok.S1, ...req, categories: [{ k: 'Trauma', n: 9 }] }))).toBe('bad_request');
+    await t.mutation(api.cme.setRequirement, { token: tok.S1, ...req });
+    // A class: sign-up, capacity, attendance. Present = verified hours; absent = nothing.
+    const cls = { starts_at: Date.now() - 3600_000, topic: 'Bleeding control', category: 'Trauma', hours: 3.5, capacity: 1 };
+    expect(await code(t.mutation(api.cme.saveClass, { token: tok.H1, ...cls }))).toBe('forbidden');
+    const { id: class_id } = await t.mutation(api.cme.saveClass, { token: tok.S1, ...cls });
+    await t.mutation(api.cme.signUp, { token: tok.H1, class_id, on: true });
+    expect(await code(t.mutation(api.cme.signUp, { token: tok.H2, class_id, on: true }))).toBe('bad_request'); // full
+    await t.mutation(api.cme.signUp, { token: tok.S1, class_id, on: true, member_id: ids.H2 });                    // a supervisor may overbook
+    expect(await code(t.mutation(api.cme.completeClass, { token: tok.H1, class_id, attended: [ids.H1] }))).toBe('forbidden');
+    expect(await t.mutation(api.cme.completeClass, { token: tok.S1, class_id, attended: [ids.H1, ids.H3] })).toEqual({ credited: 2 }); // H3 walked in, H2 did not show
+    expect(await code(t.mutation(api.cme.completeClass, { token: tok.S1, class_id, attended: [ids.H2] }))).toBe('bad_request');
+    expect(await code(t.mutation(api.cme.signUp, { token: tok.H2, class_id, on: false }))).toBe('bad_request');
+    mine = await t.query(api.cme.mine, { token: tok.H1 });
+    expect(mine.standing).toMatchObject({ required: 6, verified: 6, pending: 0, remaining: 0, status: 'complete', categories: [{ k: 'Trauma', required: 2, verified: 3.5 }] });
+    const roster = await t.query(api.cme.roster, { token: tok.B1 });
+    const row = (u: string) => roster.members.find((m) => m.unit_number === u)!;
+    expect(row('H1').status).toBe('complete');
+    expect(row('H2')).toMatchObject({ verified: 0, remaining: 6 });
+    expect(row('H3')).toMatchObject({ verified: 3.5, remaining: 2.5 });
+    expect(roster.queue).toHaveLength(0);
+    expect((await t.query(api.cme.classes, { token: tok.H2 })).classes[0]).toMatchObject({ status: 'completed', mine: true, attended: false, people: [] });
+    // An overdue member is flagged.
+    await t.run((ctx) => ctx.db.patch(ids.H2, { cert_expires: monthsAgo(1) }));
+    expect((await t.query(api.cme.mine, { token: tok.H2 })).standing.status).toBe('overdue');
+
   });
 });
