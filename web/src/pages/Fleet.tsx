@@ -1,14 +1,14 @@
 import { useState } from 'react';
 import { STOCK_REASONS, VEHICLE_LOG_KINDS } from '../../../shared.ts';
-import { api, get, post } from '../api.ts';
-import { Err, Field, Loading, Modal, daysAgo, fmtDate, fmtDateTime, has, today, useAction, useAuth, useLoad } from '../ui.tsx';
+import { api, mut, useQ } from '../api.ts';
+import { Err, Field, Loading, Modal, daysAgo, fmtDate, fmtDateTime, has, today, useAction, useAuth } from '../ui.tsx';
 
 function LogForm({ vehicle, onClose }: { vehicle: any; onClose: () => void }) {
   const [f, setF] = useState({ kind: 'check', ok: true, odometer: '', notes: '' });
   const act = useAction();
   return (
     <Modal title={`${vehicle.call_sign}: add log entry`} onClose={onClose}>
-      <form className="stack" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await post(`/api/vehicles/${vehicle.id}/logs`, { ...f, odometer: f.odometer ? Number(f.odometer) : null }); onClose(); }); }}>
+      <form className="stack" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await mut(api.ops.addVehicleLog, { vehicle_id: vehicle.id, ...f, odometer: f.odometer ? Number(f.odometer) : undefined }); onClose(); }); }}>
         <Err msg={act.error} />
         <Field label="Type">
           <select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value, ok: e.target.value !== 'issue' })}>
@@ -26,7 +26,7 @@ function LogForm({ vehicle, onClose }: { vehicle: any; onClose: () => void }) {
 
 function Vehicles() {
   const { me } = useAuth();
-  const { data, error, reload } = useLoad(() => get('/api/fleet'), [], ['fleet']);
+  const { data, error } = useQ(api.ops.fleet);
   const [logFor, setLogFor] = useState<any>();
   const act = useAction();
   if (!data) return error ? <Err msg={error} /> : <Loading />;
@@ -38,7 +38,7 @@ function Vehicles() {
       <Err msg={act.error} />
       <div className="tiles">
         {data.vehicles.map((v: any) => {
-          const stale = !v.last_check || v.last_check < new Date(Date.now() - 7 * 86_400_000).toISOString();
+          const stale = !v.last_check || v.last_check < Date.now() - 7 * 86_400_000;
           return (
             <div className="tile" key={v.id}>
               <span className="muted">{v.kind}{v.station && ` · ${v.station}`}</span>
@@ -48,7 +48,7 @@ function Vehicles() {
               {v.open_issues > 0 && <small className="errtext">{v.open_issues} open problem{v.open_issues > 1 ? 's' : ''}</small>}
               <div className="actions left">
                 {canLog && <button className="small" onClick={() => setLogFor(v)}>Add entry</button>}
-                {manager && <button className="small" disabled={act.busy} onClick={() => act.run(async () => { await api('PATCH', `/api/vehicles/${v.id}`, { ...v, in_service: !v.in_service }); await reload(); })}>{v.in_service ? 'Take out of service' : 'Return to service'}</button>}
+                {manager && <button className="small" disabled={act.busy} onClick={() => act.run(async () => { await mut(api.ops.saveVehicle, { id: v.id, call_sign: v.call_sign, kind: v.kind, station: v.station, in_service: !v.in_service }); })}>{v.in_service ? 'Take out of service' : 'Return to service'}</button>}
               </div>
             </div>
           );
@@ -60,7 +60,7 @@ function Vehicles() {
         <ul className="plain">
           {issues.map((l: any) => (
             <li key={l.id}><b>{l.call_sign}</b> · {fmtDateTime(l.at)} · {l.unit_number}<br />{l.notes}{' '}
-              {manager && <button className="small" disabled={act.busy} onClick={() => act.run(async () => { await post(`/api/vehicle-logs/${l.id}/resolve`); await reload(); })}>Mark fixed</button>}</li>
+              {manager && <button className="small" disabled={act.busy} onClick={() => act.run(async () => { await mut(api.ops.resolveVehicleLog, { id: l.id }); })}>Mark fixed</button>}</li>
           ))}
           {!issues.length && <li className="muted">None.</li>}
         </ul>
@@ -74,7 +74,7 @@ function Vehicles() {
           </tbody>
         </table>
       </div>
-      {logFor && <LogForm vehicle={logFor} onClose={() => { setLogFor(undefined); reload(); }} />}
+      {logFor && <LogForm vehicle={logFor} onClose={() => setLogFor(undefined)} />}
     </div>
   );
 }
@@ -91,7 +91,7 @@ function MoveForm({ item, location, level, manager, onClose }: { item: any; loca
     const body: any = { item_id: item.id, location_id: location.id, reason: mode, note };
     if (mode === 'count') body.set_qty = num; else if (mode === 'settings') body.reason = 'count'; else body.delta = mode === 'restock' ? num : -num;
     if (manager && (mode === 'settings' || mode === 'restock' || mode === 'count')) { body.min_qty = Number(min); body.expires_on = exp || null; }
-    act.run(async () => { await post('/api/stock/moves', body); onClose(); });
+    act.run(async () => { await mut(api.ops.moveStock, body); onClose(); });
   };
   return (
     <Modal title={`${item.name} — ${location.name}`} onClose={onClose}>
@@ -122,13 +122,13 @@ function MoveForm({ item, location, level, manager, onClose }: { item: any; loca
 
 function Stock() {
   const { me } = useAuth();
-  const { data, error } = useLoad(() => get('/api/stock'), [], ['stock']);
+  const { data, error } = useQ(api.ops.stock);
   const [loc, setLoc] = useState(''), [only, setOnly] = useState(false);
   const [edit, setEdit] = useState<{ item: any; location: any }>();
   const [newItem, setNewItem] = useState({ name: '', category: '', unit: 'each' }), [newLoc, setNewLoc] = useState('');
   const [history, setHistory] = useState(false);
   const act = useAction();
-  const moves = useLoad(() => (history ? get('/api/stock/moves') : Promise.resolve(null)), [history], ['stock']);
+  const moves = useQ(api.ops.stockMoves, history ? {} : 'skip');
   if (!data) return error ? <Err msg={error} /> : <Loading />;
   const manager = has(me, 'admin', 'service');
   const canUse = has(me, 'admin', 'service', 'member', 'supervisor');
@@ -172,14 +172,14 @@ function Stock() {
       {manager && (
         <section className="card stack">
           <h2>Set up</h2>
-          <form className="filters" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await post('/api/stock/items', { ...newItem, category: newItem.category || 'General' }); setNewItem({ name: '', category: '', unit: 'each' }); }); }}>
+          <form className="filters" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await mut(api.ops.saveStockItem, { ...newItem, category: newItem.category || 'General' }); setNewItem({ name: '', category: '', unit: 'each' }); }); }}>
             <Field label="New item"><input value={newItem.name} onChange={(e) => setNewItem({ ...newItem, name: e.target.value })} required placeholder="e.g. Adult BVM" /></Field>
             <Field label="Category"><input value={newItem.category} onChange={(e) => setNewItem({ ...newItem, category: e.target.value })} placeholder="Airway, Trauma, Meds…" list="cats" /></Field>
             <datalist id="cats">{[...new Set(data.items.map((i: any) => i.category))].map((c: any) => <option key={c} value={c} />)}</datalist>
             <Field label="Unit"><input value={newItem.unit} onChange={(e) => setNewItem({ ...newItem, unit: e.target.value })} required /></Field>
             <button disabled={act.busy}>Add item</button>
           </form>
-          <form className="filters" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await post('/api/stock/locations', { name: newLoc }); setNewLoc(''); }); }}>
+          <form className="filters" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await mut(api.ops.addStockLocation, { name: newLoc }); setNewLoc(''); }); }}>
             <Field label="New location"><input value={newLoc} onChange={(e) => setNewLoc(e.target.value)} required placeholder="e.g. Bus 1" /></Field>
             <button disabled={act.busy}>Add location</button>
           </form>

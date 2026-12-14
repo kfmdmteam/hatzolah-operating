@@ -1,26 +1,28 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { get, post } from '../api.ts';
-import { Err, Loading, Priority, Restricted, Status, fmtDateTime, fmtDur, fmtTime, isReviewer, isStaff, useAction, useAuth, useLoad } from '../ui.tsx';
+import { api, mut, useQ } from '../api.ts';
+import { Err, Loading, Priority, Restricted, Status, fmtDateTime, fmtDur, fmtTime, isReviewer, isStaff, useAction, useAuth, useOpened } from '../ui.tsx';
 import { CallForm, CloseDialog, ResponderRow, useLookups } from './Board.tsx';
 
 export function CallPage() {
   const { id } = useParams();
   const { me } = useAuth();
   const nav = useNavigate();
-  const { data, error, reload } = useLoad(() => get(`/api/calls/${id}`).catch((e) => { if (e.code === 'restricted') return { restricted: true }; throw e; }), [id], ['calls', 'pcrs']);
+  const opened = useOpened('call', id);
+  const { data, error } = useQ(api.calls.detail, opened.state === 'ok' ? { id: id as any } : 'skip');
   const { hospitals } = useLookups();
   const [note, setNote] = useState('');
   const [dialog, setDialog] = useState<'edit' | 'close' | ''>('');
   const act = useAction();
+  if (opened.state === 'restricted') return <Restricted entity="call" id={id!} onGranted={opened.retry} />;
+  if (opened.state === 'error') return <Err msg={opened.error} />;
   if (error && !data) return <Err msg={error} />;
   if (!data) return <Loading />;
-  if (data.restricted) return <Restricted entity="call" id={id!} onGranted={reload} />;
   const { call, events, pcrs } = data;
-  const d = call.details;
+  const d = call.details!;
   const open = call.status !== 'closed' && call.status !== 'cancelled';
   const onCall = call.responders.some((r: any) => r.member_id === me.id);
-  const gap = (a?: string, b?: string) => (a && b ? fmtDur((new Date(a).getTime() - new Date(b).getTime()) / 1000) : '—');
+  const gap = (a?: number, b?: number) => (a && b ? fmtDur((a - b) / 1000) : '—');
   return (
     <div className="stack">
       <div className="bar">
@@ -28,7 +30,7 @@ export function CallPage() {
         <div className="actions">
           {open && isStaff(me) && <button onClick={() => setDialog('edit')}>Edit</button>}
           {open && (isStaff(me) || onCall) && <button onClick={() => setDialog('close')}>Close call…</button>}
-          {!open && isStaff(me) && <button disabled={act.busy} onClick={() => act.run(() => post(`/api/calls/${id}/reopen`))}>Reopen</button>}
+          {!open && isStaff(me) && <button disabled={act.busy} onClick={() => act.run(() => mut(api.calls.reopen, { id: call.id }))}>Reopen</button>}
         </div>
       </div>
       <Err msg={act.error || error} />
@@ -70,7 +72,7 @@ export function CallPage() {
             {!pcrs.length && <li className="muted">None yet</li>}
           </ul>
           {call.status !== 'cancelled' && (onCall || isReviewer(me)) && (
-            <button className="primary" disabled={act.busy} onClick={() => act.run(async () => nav(`/pcrs/${(await post(`/api/calls/${id}/pcrs`)).id}`))}>
+            <button className="primary" disabled={act.busy} onClick={() => act.run(async () => nav(`/pcrs/${(await mut(api.pcr.create, { call_id: call.id })).id}`))}>
               Start a patient care report
             </button>
           )}
@@ -83,7 +85,7 @@ export function CallPage() {
             ))}
           </ol>
           {(isStaff(me) || onCall) && (
-            <form className="row" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await post(`/api/calls/${id}/notes`, { text: note }); setNote(''); }); }}>
+            <form className="row" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await mut(api.calls.addNote, { id: call.id, text: note }); setNote(''); }); }}>
               <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Add a note…" maxLength={2000} required aria-label="Note" />
               <button disabled={act.busy}>Add</button>
             </form>

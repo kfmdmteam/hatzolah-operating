@@ -1,19 +1,23 @@
 # Hatzolah EMS
 
-Dispatch, response tracking, patient care reports (PCRs) and statistics for a volunteer ambulance service.
+Dispatch, response tracking, patient care reports (PCRs), stock, training and statistics for a volunteer ambulance service.
+
+Runs on **Vercel** (web client) and **Convex** (backend, database, live updates, scheduled jobs). Built safety-first: see [docs/SAFETY.md](docs/SAFETY.md).
 
 ## What it does
 
 | Area | Details |
 |---|---|
-| **Live dispatch board** | Create calls, assign units, see every unit's status; updates reach all screens instantly. Calls with no unit en route after 2 minutes are highlighted. Dispatcher signs on/off the desk; one-tap requests for ALS, police, fire, more units, mutual aid. |
+| **Live dispatch board** | Create calls, assign units, see every unit's status; every screen is a live subscription. Dispatcher signs on/off the desk; one-tap requests for ALS, police, fire, more units, mutual aid. |
+| **Deadline alarms** | Every call is watched by the server: no unit assigned, none en route, none on scene (times by priority). A missed deadline raises an alarm on all screens (audibly where sound is switched on) and re-alerts phones. An unattended dispatch desk and a silent crew raise alarms too. |
+| **Link monitoring** | Each screen checks its connection every 10 s and shows a red NO CONNECTION banner when it is not live. Nothing is shown as done until the server confirms it. |
 | **Alerts to members' phones** | New calls push the nature and **address** to every responding member's phone, even with the app closed. Members choose always / only while available / never. Dispatch can also push an urgent message to everyone. |
 | **Dispatch channel** | Encrypted two-way messaging between dispatch and members, live on the board. |
 | **Responding (phone-friendly)** | *I'm responding → On scene → Transporting → At hospital → Clear*, vehicle selection, every tap time-stamped. Installs to the home screen like an app. |
 | **Patient care reports** | Patient, history, assessment, vitals, treatments, narrative, disposition, refusal attestations, signatures. Autosave, completeness check, supervisor review, locked once approved, addenda, printable. |
 | **Fleet & stock** | Rig checks, problems and maintenance per vehicle. Stock by location (each ambulance, storeroom) with minimums, expiry dates, low/expiring flags, and a full movement history. Crews record what they used; the service unit restocks and counts. |
 | **Training & certificates** | Any number of certificates per member (EMT card, CPR, EVOC, ACLS…) with expiry tracking, plus CME hours logged by members and verified by a supervisor. |
-| **Statistics** | Volume by day/hour/weekday/nature/zone/priority, response-time medians and 90th percentiles, ALS requests, dispositions, hospitals, per-member activity, CSV export. |
+| **Statistics** | Volume by day/hour/weekday/nature/zone/priority, response-time medians and 90th percentiles, deadline alarms, ALS requests, dispositions, hospitals, per-member activity (by month), CSV export. |
 | **Compliance** | Calls with no report, reports awaiting review, stale drafts, expiring certifications. |
 | **Privacy & security office** | Workforce status (training, signed agreement, two-step), access review, emergency-access review queue, disclosure accounting, incident log, audit log. See [docs/HIPAA.md](docs/HIPAA.md). |
 | **Administration** | Members and roles, vehicles, hospitals, password resets. |
@@ -32,60 +36,60 @@ Dispatch, response tracking, patient care reports (PCRs) and statistics for a vo
 
 ## Security design
 
-- **Patient data is encrypted in the database** (AES-256-GCM, per-record binding) with keys the database never sees: call address/callback/notes, every PCR, review notes, addenda. A stolen database backup reveals no patient details. Statistics run on de-identified columns only.
-- **Sign-in**: scrypt password hashes, 12-character minimum, lockout after 5 failures (15 min), two-step verification (authenticator app) — mandatory for admin, supervisor and privacy roles — temporary passwords that must be changed at first use, and a confidentiality agreement signed before first use.
+- **Patient data is encrypted before it is stored** (AES-256-GCM, bound to its record): call address/callback/notes, every PCR, review notes, addenda, messages, disclosures, incidents. Statistics run on de-identified counters only.
+- **Sign-in**: PBKDF2 password hashes, 12-character minimum, lockout after 5 failures, two-step verification (mandatory for admin, supervisor and privacy roles), temporary passwords that must be changed, and a confidentiality agreement signed before first use.
+- **Sessions**: random tokens stored only as hashes, 30-minute idle timeout, 12-hour maximum, ended instantly on sign-out, reset, deactivation or role change.
+- **Least access**, enforced on the server by one guard that every function must call (the build fails otherwise). Closed-call details and PCRs are visible only to the crew on that call and reviewers.
+- **Every view of a patient record is audited by construction**: data is released only after an "open record" step that writes the audit entry. The audit log is sealed with chained hashes so tampering is detected.
 - **Emergency access** for the rare case someone outside the crew needs a record now: reason required, 60 minutes, always reviewed.
-- **Sessions**: HttpOnly + SameSite=Strict + Secure cookies, CSRF token on every change, 30-minute idle timeout, 12-hour maximum, immediate sign-out on role change or deactivation.
-- **Least access**: enforced on the server for every request. Closed-call details and PCRs are visible only to the crew on that call and reviewers.
-- **Audit trail**: every sign-in, every view of a call or PCR, every change and export. The audit table and PCR addenda are append-only and approved PCRs are immutable — enforced by database triggers, not just application code.
-- Strict Content-Security-Policy, HSTS, no caching of API responses, request bodies never logged, rate limiting.
 
-> **HIPAA note.** This software provides technical safeguards. Compliance also needs things software can't supply: a signed BAA with your hosting provider, encrypted and tested backups, access policies, and member training. Have your compliance officer or counsel review before entering real patient data.
+Read [docs/HIPAA.md](docs/HIPAA.md) — including the section on what moving to Vercel + Convex changed — before entering real patient data.
 
-## Run it
+## Deploy (Vercel + Convex)
 
-Requires Node 22.18+ and PostgreSQL 14+.
+You need a Convex account and a Vercel account. **Sign a BAA with each before real patient data goes in.**
 
-```bash
-cp .env.example .env
-# put a generated key into DATA_KEYS (command is in .env.example)
-npm ci
-npm run build          # builds the web client
-npm run seed           # creates the first admin and prints a one-time password
-npm start              # http://localhost:3000  (migrations run automatically)
-```
+1. **Create the Convex project.** In this folder run `npx convex dev` once, sign in, and create a project. Stop it when it says functions are ready.
+2. **Set the secrets on the production deployment** (never in a file):
+   ```bash
+   npx convex env set --prod DATA_KEYS "k1:$(node -e "console.log(require('crypto').randomBytes(32).toString('base64'))")"
+   npm run vapid          # prints a key pair for phone alerts
+   npx convex env set --prod VAPID_PUBLIC_KEY  "<public key>"
+   npx convex env set --prod VAPID_PRIVATE_KEY "<private key>"
+   npx convex env set --prod VAPID_SUBJECT "mailto:it@yourorg.org"
+   npx convex env set --prod ORG_NAME "Your Hatzolah"
+   ```
+   **Save a copy of `DATA_KEYS` in a password manager.** If it is lost, the patient data cannot be recovered.
+3. **Create the Vercel project** from this repository with **Root Directory = `hatzolah-ems`**. Add one environment variable: `CONVEX_DEPLOY_KEY` (Convex dashboard → Settings → Deploy keys → Production). `vercel.json` does the rest: each deploy pushes the backend, then builds the client against it.
+4. **Create the first administrator:** `npx convex run --prod seed:admin` prints a one-time password.
+5. Sign in, choose a password, set up two-step verification, add members under Admin.
 
-`npm run seed -- --demo` additionally loads fictional members and 90 days of made-up calls for trying things out. Never use it on the live database.
+**Phone alerts**: each member turns them on under Account on their own phone. On iPhone the app must first be added to the Home Screen (Share → Add to Home Screen); Android works straight from Chrome. Test every phone at go-live.
 
-### Deploy on a server (HTTPS certificate included)
+**Go-live checklist**
 
-On any Linux server with Docker (use a host that will sign a HIPAA BAA):
-
-1. Point your domain (e.g. `ems.yourorg.org`) at the server and open ports 80 and 443.
-2. `cp .env.example .env` and set `DOMAIN`, `DB_PASSWORD`, `DATA_KEYS`, and the `VAPID_*` keys (`npm run vapid` prints a pair).
-3. `docker compose up -d --build` — Caddy obtains and renews the HTTPS certificate automatically.
-4. `docker compose exec app node server/seed.ts` — prints the first admin's one-time password.
-
-**Phone alerts** need the `VAPID_*` keys and HTTPS. Each member turns them on under Account on their own phone. On iPhone the app must first be added to the Home Screen (Share → Add to Home Screen); Android works straight from Chrome.
-
-**Production checklist**
-
-1. Serve only over HTTPS (reverse proxy in front; `TRUST_PROXY=true`).
-2. Back up the database nightly **and** store `DATA_KEYS` separately (password manager / secrets manager). Without the keys the patient data cannot be recovered; with only the backup an attacker gets nothing.
-3. Appoint a privacy officer and give them the Privacy role; work through [docs/HIPAA.md](docs/HIPAA.md).
-4. To rotate keys, add a new key at the *front* of `DATA_KEYS` and keep the old ones listed.
+1. BAAs signed with Convex and Vercel.
+2. `DATA_KEYS` backed up separately; Convex backups switched on.
+3. Convex dashboard access limited to named officers with two-factor sign-in.
+4. Privacy officer appointed and given the Privacy role; [docs/HIPAA.md](docs/HIPAA.md) worked through.
+5. Alerts tested on every member's phone; an outage drill done (radio and paper).
 
 ## Development
 
 ```bash
-npm run dev        # API on :3000 with reload
-npm run dev:web    # web client on :5173, proxied to the API
-npm test           # API tests against a Postgres test database (TEST_DATABASE_URL)
+npm install
+npx convex dev            # local or cloud dev backend; writes .env.local
+npx convex env set DATA_KEYS "k1:<base64 of 32 random bytes>"
+npx convex run seed:admin # first admin;  `npx convex run seed:demo` adds fictional data (never on production)
+npm run dev               # web client on :5173
+npm test                  # state machines, access-guard coverage, whole-backend tests
 npm run typecheck
 ```
 
-Layout: `server/` (Fastify API, SQL migrations), `web/` (React client), `shared.ts` (pick lists used by both), `tests/`.
+Layout: `convex/` (backend; `lib/limits.ts` holds every bound and deadline, `lib/fsm.ts` every state machine, `lib/access.ts` the guard), `web/` (React client), `shared.ts` (pick lists used by both), `tests/`, `docs/`.
+
+Key rotation: put a new key at the front of `DATA_KEYS` (keep the old one), run `npx convex run --prod maintenance:rotateKeys`, then remove the old key.
 
 ## Not included (yet)
 
-Radio and phone-system (caller ID / ANI) integration, SMS or voice-call alerting, maps and GPS unit tracking, shift scheduling, state NEMSIS export, billing, drawn signatures, offline mode. These need outside services or hardware decisions specific to your organization.
+Radio and phone-system (caller ID / ANI) integration, SMS or voice-call alerting, maps and GPS unit tracking, shift scheduling, state NEMSIS export, billing, drawn signatures, offline data entry. These need outside services or hardware decisions specific to your organization.

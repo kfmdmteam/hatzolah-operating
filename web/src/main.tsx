@@ -1,7 +1,8 @@
-import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
+import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { ConvexProvider } from 'convex/react';
 import { BrowserRouter, NavLink, Navigate, Route, Routes } from 'react-router-dom';
-import { get, post, setCsrf } from './api.ts';
+import { api, convex, login, mut, setToken, useConnection, useQ, useToken } from './api.ts';
 import { POLICY_TEXT } from '../../shared.ts';
 import { Account, PasswordForm, TwoStep } from './pages/Account.tsx';
 import { Fleet } from './pages/Fleet.tsx';
@@ -15,15 +16,15 @@ import { PcrEdit } from './pages/PcrEdit.tsx';
 import { PcrList } from './pages/PcrList.tsx';
 import { Reports } from './pages/Reports.tsx';
 import './styles.css';
-import { AuthCtx, Err, Field, fmtDateTime, has, isReviewer, seesCalls, useAction, type Me } from './ui.tsx';
+import { AuthCtx, Err, Field, fmtDateTime, fmtTime, has, isReviewer, seesCalls, useAction, type Me } from './ui.tsx';
 
-type Session = { me: Me; org: string; idleMinutes: number; lastLogin?: string | null };
+type Session = { me: Me; org: string; idleMinutes: number };
 
 function PolicyGate({ onDone }: { onDone: () => unknown }) {
   const [name, setName] = useState('');
   const act = useAction();
   return (
-    <form className="stack" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await post('/api/auth/policy-ack', { name }); await onDone(); }); }}>
+    <form className="stack" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await mut(api.auth.policyAck, { name }); await onDone(); }); }}>
       <ol className="policy">{POLICY_TEXT.map((t) => <li key={t}>{t}</li>)}</ol>
       <Err msg={act.error} />
       <Field label="Type your full name to sign"><input value={name} onChange={(e) => setName(e.target.value)} required minLength={3} autoComplete="name" /></Field>
@@ -32,7 +33,7 @@ function PolicyGate({ onDone }: { onDone: () => unknown }) {
   );
 }
 
-function Login({ onDone, notice }: { onDone: (s: Session & { csrf: string }) => void; notice: string }) {
+function Login({ onDone, notice }: { onDone: (s: { token: string; lastLogin: number | null }) => void; notice: string }) {
   const [unit, setUnit] = useState(''), [password, setPassword] = useState(''), [totp, setTotp] = useState('');
   const [needTotp, setNeedTotp] = useState(false);
   const act = useAction();
@@ -40,7 +41,7 @@ function Login({ onDone, notice }: { onDone: (s: Session & { csrf: string }) => 
     e.preventDefault();
     act.run(async () => {
       try {
-        onDone(await post('/api/auth/login', { unit, password, totp: needTotp ? totp : undefined }));
+        onDone(await login({ unit, password, totp: needTotp ? totp : undefined }));
       } catch (err: any) {
         if (err.code === 'totp_required') { setNeedTotp(true); return; }
         throw err;
@@ -67,72 +68,55 @@ function Login({ onDone, notice }: { onDone: (s: Session & { csrf: string }) => 
   );
 }
 
+// Link health is always visible: a silent, stale board is the most dangerous failure this app can have.
+function LinkBanner() {
+  const link = useConnection();
+  if (link.ok) return null;
+  return (
+    <div className="linkdown" role="alert">
+      NO CONNECTION — this screen is NOT live. Last confirmed {fmtTime(link.since)} ({Math.round((Date.now() - link.since) / 1000)} s ago). Use the radio. Anything you tap is sent when the connection returns.
+    </div>
+  );
+}
+
 function App() {
-  const [session, setSession] = useState<Session | null>();
+  const token = useToken();
   const [notice, setNotice] = useState('');
-  const idle = useRef(30);
-
-  const adopt = useCallback((s: Session & { csrf: string }) => {
-    setCsrf(s.csrf);
-    idle.current = s.idleMinutes;
-    document.title = `${s.org} EMS`;
-    setNotice('');
-    setSession((old) => ({ me: s.me, org: s.org, idleMinutes: s.idleMinutes, lastLogin: 'lastLogin' in s ? s.lastLogin : old?.lastLogin }));
-  }, []);
-  const reload = useCallback(() => get('/api/auth/me').then(adopt), [adopt]);
-
-  useEffect(() => { reload().catch(() => setSession(null)); }, [reload]);
+  const [lastLogin, setLastLogin] = useState<number | null | undefined>();
+  const who = useQ(api.auth.me, token ? {} : 'skip');
+  const session = who.data as Session | undefined;
 
   useEffect(() => {
     const on = (e: Event) => {
-      if ((e as CustomEvent).detail !== 'unauthenticated') { reload().catch(() => {}); return; }
-      setSession((s) => { if (s) setNotice('You were signed out. Please sign in again.'); return null; });
+      if ((e as CustomEvent).detail !== 'unauthenticated') return; // gates are handled by the live "me" query
+      if (token) { setNotice('You were signed out. Please sign in again.'); setToken(''); }
     };
     window.addEventListener('ems:auth', on);
     return () => window.removeEventListener('ems:auth', on);
-  }, [reload]);
+  }, [token]);
+  useEffect(() => { if (session) document.title = `${session.org} EMS`; }, [session?.org]);
 
-  // Live updates + keep-alive while someone is actually using this tab.
-  const signedIn = !!session && !session.me.gate;
+  // Session heartbeat only while a person is actually using this tab; an unattended screen times out.
+  const signedIn = !!session;
   useEffect(() => {
     if (!signedIn) return;
-    let es: EventSource, retry: ReturnType<typeof setTimeout>, lastCheck = 0, stopped = false;
-    const connect = () => {
-      es = new EventSource('/api/events');
-      es.onmessage = (m) => { if (m.data !== 'ping') window.dispatchEvent(new CustomEvent('ems:live', { detail: m.data })); };
-      // Anything may have changed while we were not connected.
-      es.onopen = () => window.dispatchEvent(new CustomEvent('ems:live', { detail: 'resync' }));
-      es.onerror = () => {
-        // The server ends the stream when the session ends; confirming signs us out if so.
-        if (Date.now() - lastCheck > 10_000) { lastCheck = Date.now(); get('/api/auth/me').catch(() => {}); }
-        // The browser retries dropped streams itself, but gives up after an HTTP error - so we retry those.
-        if (es.readyState === EventSource.CLOSED && !stopped) retry = setTimeout(connect, 5000);
-      };
-    };
-    connect();
     let active = Date.now();
     const touch = () => { active = Date.now(); };
     for (const ev of ['pointerdown', 'keydown', 'touchstart']) window.addEventListener(ev, touch, { passive: true });
-    const keep = setInterval(() => {
-      if (Date.now() - active < 5 * 60_000) get('/api/auth/me').catch(() => {});
-    }, Math.max(1, Math.min(5, idle.current / 3)) * 60_000);
-    return () => {
-      stopped = true;
-      clearTimeout(retry);
-      es.close();
-      clearInterval(keep);
-      for (const ev of ['pointerdown', 'keydown', 'touchstart']) window.removeEventListener(ev, touch);
-    };
+    const keep = setInterval(() => { if (Date.now() - active < 5 * 60_000) mut(api.auth.touch).catch(() => {}); }, 60_000);
+    return () => { clearInterval(keep); for (const ev of ['pointerdown', 'keydown', 'touchstart']) window.removeEventListener(ev, touch); };
   }, [signedIn]);
 
-  if (session === undefined) return <div className="muted pad">Loading…</div>;
-  if (!session) return <Login onDone={adopt} notice={notice} />;
+  if (!token) return <><LinkBanner /><Login onDone={(s) => { setNotice(''); setLastLogin(s.lastLogin); setToken(s.token); }} notice={notice} /></>;
+  if (!session) return <><LinkBanner /><div className="muted pad">{who.error || 'Loading…'}</div></>;
   const { me, org } = session;
-  const signOut = () => post('/api/auth/logout').catch(() => {}).finally(() => setSession(null));
+  const reload = async () => {};
+  const signOut = () => mut(api.auth.logout).catch(() => {}).finally(() => setToken(''));
 
   if (me.gate)
     return (
       <main className="login">
+        <LinkBanner />
         <div className={me.gate === 'policy_ack' ? 'card widecard' : 'card'}>
           {me.gate === 'password_change' ? (
             <>
@@ -163,6 +147,7 @@ function App() {
 
   return (
     <AuthCtx.Provider value={{ me, org, reload }}>
+      <LinkBanner />
       <header className="top">
         <strong className="brand"><span className="star" aria-hidden>✚</span> {org}</strong>
         <nav>
@@ -179,10 +164,10 @@ function App() {
         <button className="ghost" onClick={signOut}>Sign out</button>
       </header>
       <main className="page">
-        {session.lastLogin !== undefined && (
+        {lastLogin !== undefined && (
           <div className="alert notice">
-            {session.lastLogin ? `Your previous sign-in was ${fmtDateTime(session.lastLogin)}.` : 'This is your first sign-in.'} If that is not right, tell the privacy officer.
-            <button className="ghost small" onClick={() => setSession({ ...session, lastLogin: undefined })} aria-label="Dismiss">✕</button>
+            {lastLogin ? `Your previous sign-in was ${fmtDateTime(lastLogin)}.` : 'This is your first sign-in.'} If that is not right, tell the privacy officer.
+            <button className="ghost small" onClick={() => setLastLogin(undefined)} aria-label="Dismiss">✕</button>
           </div>
         )}
         <Routes>
@@ -204,4 +189,4 @@ function App() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(<StrictMode><BrowserRouter><App /></BrowserRouter></StrictMode>);
+createRoot(document.getElementById('root')!).render(<StrictMode><ConvexProvider client={convex}><BrowserRouter><App /></BrowserRouter></ConvexProvider></StrictMode>);

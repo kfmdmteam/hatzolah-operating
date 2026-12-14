@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { DISCLOSURE_PURPOSES, PCR_OUTCOMES } from '../../../shared.ts';
-import { api, get, post } from '../api.ts';
-import { Err, Field, Loading, Restricted, Status, fmtDate, fmtDateTime, has, today, useAction, useAuth, useLoad } from '../ui.tsx';
+import { api, mut, useQ } from '../api.ts';
+import { Err, Field, Loading, Restricted, Status, fmtDate, fmtDateTime, has, today, useAction, useAuth, useOpened } from '../ui.tsx';
 import { useLookups } from './Board.tsx';
 
 const VITALS: [string, string, boolean][] = [
@@ -14,7 +14,7 @@ const blankVitals = () => ({ time: nowHM(), bp: '', pulse: null, resp: null, spo
 const blankTx = () => ({ time: nowHM(), kind: 'Procedure', name: '', dose: '', route: '', by: '', response: '' });
 
 function Disclosures({ pcrId }: { pcrId: string }) {
-  const { data, error, reload } = useLoad(() => get(`/api/privacy/disclosures?pcr_id=${pcrId}`), [pcrId]);
+  const { data, error } = useQ(api.privacy.disclosures, { pcr_id: pcrId as any });
   const blank = { disclosed_on: today(), purpose: '', recipient: '', recipient_address: '', description: '' };
   const [f, setF] = useState(blank);
   const [open, setOpen] = useState(false);
@@ -30,7 +30,7 @@ function Disclosures({ pcrId }: { pcrId: string }) {
         {data && !data.rows.length && <li className="muted">No disclosures recorded.</li>}
       </ul>
       {!open ? <div className="actions left"><button onClick={() => setOpen(true)}>Record a disclosure</button></div> : (
-        <form className="grid" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await post(`/api/pcrs/${pcrId}/disclosures`, f); setF(blank); setOpen(false); await reload(); }); }}>
+        <form className="grid" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await mut(api.privacy.addDisclosure, { pcr_id: pcrId as any, ...f }); setF(blank); setOpen(false); }); }}>
           <Field label="Date disclosed"><input type="date" value={f.disclosed_on} max={today()} onChange={set('disclosed_on')} required /></Field>
           <Field label="Purpose"><select value={f.purpose} onChange={set('purpose')} required><option value="">Choose…</option>{DISCLOSURE_PURPOSES.map((p) => <option key={p}>{p}</option>)}</select></Field>
           <Field label="Released to (person / organization)"><input value={f.recipient} onChange={set('recipient')} required /></Field>
@@ -48,17 +48,26 @@ export function PcrEdit() {
   const nav = useNavigate();
   const { hospitals } = useLookups();
   const { me } = useAuth();
-  const loaded = useLoad(() => get(`/api/pcrs/${id}`).catch((e) => { if (e.code === 'restricted') return { restricted: true }; throw e; }), [id]);
+  const opened = useOpened('pcr', id);
+  const pid = id as any;
+  const loaded = useQ(api.pcr.get, opened.state === 'ok' ? { id: pid } : 'skip');
   const [d, setD] = useState<any>();
   const [saved, setSaved] = useState<'saved' | 'dirty' | 'saving' | 'error'>('saved');
   const [saveErr, setSaveErr] = useState('');
   const version = useRef(0), latest = useRef<any>(null), saving = useRef<Promise<void> | null>(null);
   const [note, setNote] = useState(''), [addendum, setAddendum] = useState('');
   const act = useAction();
-  const doc = loaded.data;
+  const doc = loaded.data as any;
+  const loadedId = useRef('');
 
   useEffect(() => {
-    if (doc && !doc.restricted) { setD(doc.data); latest.current = doc.data; version.current = doc.version; setSaved('saved'); }
+    // The report is a live subscription, but the editor adopts server content only on first load and when the report
+    // changes hands (submit / review) - never while the author is typing.
+    if (!doc) return;
+    const key = `${doc.id}:${doc.status}`;
+    if (loadedId.current === key) return;
+    loadedId.current = key;
+    setD(doc.data); latest.current = doc.data; version.current = doc.version; setSaved('saved');
   }, [doc]);
 
   // Saves are serialised so two in-flight saves can never race the version counter.
@@ -68,7 +77,7 @@ export function PcrEdit() {
       const snapshot = latest.current;
       setSaved('saving');
       try {
-        version.current = (await api('PUT', `/api/pcrs/${id}`, { version: version.current, data: snapshot })).version;
+        version.current = (await mut(api.pcr.save, { id: pid, version: version.current, data: snapshot })).version;
         setSaveErr('');
         setSaved(latest.current === snapshot ? 'saved' : 'dirty');
       } catch (e: any) {
@@ -90,7 +99,8 @@ export function PcrEdit() {
   }, [saved]);
 
   if (loaded.error && !doc) return <Err msg={loaded.error} />;
-  if (doc?.restricted) return <Restricted entity="pcr" id={id!} onGranted={loaded.reload} />;
+  if (opened.state === 'restricted') return <Restricted entity="pcr" id={id!} onGranted={opened.retry} />;
+  if (opened.state === 'error') return <Err msg={opened.error} />;
   if (!doc || !d) return <Loading />;
   const ro = !doc.canEdit;
   const change = (next: any) => { latest.current = next; setD(next); setSaved('dirty'); };
@@ -101,8 +111,7 @@ export function PcrEdit() {
   const drop = (list: 'vitals' | 'treatments', i: number) => change({ ...d, [list]: d[list].filter((_: any, j: number) => j !== i) });
   const submit = () => act.run(async () => {
     if (saved !== 'saved') await save();
-    await post(`/api/pcrs/${id}/submit`);
-    await loaded.reload();
+    await mut(api.pcr.submit, { id: pid });
   });
 
   return (
@@ -113,9 +122,9 @@ export function PcrEdit() {
           {!ro && <span className={`savestate ${saved}`} role="status">{{ saved: 'All changes saved', dirty: 'Unsaved changes…', saving: 'Saving…', error: 'NOT SAVED' }[saved]}</span>}
           {!ro && <button disabled={saved === 'saving'} onClick={() => save().catch(() => {})}>Save</button>}
           {!ro && <button className="primary" disabled={act.busy} onClick={submit}>Submit for review</button>}
-          {ro && <button disabled={act.busy} onClick={() => act.run(async () => { await post(`/api/pcrs/${id}/printed`); window.print(); })}>Print</button>}
+          {ro && <button disabled={act.busy} onClick={() => act.run(async () => { await mut(api.pcr.printed, { id: pid }); window.print(); })}>Print</button>}
           {doc.status === 'draft' && doc.canEdit && (
-            <button className="danger" disabled={act.busy} onClick={() => { if (confirm('Delete this draft report? This cannot be undone.')) act.run(async () => { await api('DELETE', `/api/pcrs/${id}`); nav('/pcrs'); }); }}>Delete draft</button>
+            <button className="danger" disabled={act.busy} onClick={() => { if (confirm('Delete this draft report? This cannot be undone.')) act.run(async () => { await mut(api.pcr.remove, { id: pid }); nav('/pcrs'); }); }}>Delete draft</button>
           )}
         </div>
       </div>
@@ -253,7 +262,7 @@ export function PcrEdit() {
       )}
       {doc.status !== 'draft' && has(me, 'admin', 'supervisor', 'privacy') && <Disclosures pcrId={id!} />}
       {doc.canAddendum && (
-        <form className="card stack noprint" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await post(`/api/pcrs/${id}/addenda`, { text: addendum }); setAddendum(''); await loaded.reload(); }); }}>
+        <form className="card stack noprint" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await mut(api.pcr.addAddendum, { id: pid, text: addendum }); setAddendum(''); }); }}>
           <h2>Add an addendum</h2>
           <p className="muted small">This report is approved and locked. Corrections are added here and become a permanent part of the record.</p>
           <textarea rows={3} value={addendum} onChange={(e) => setAddendum(e.target.value)} required aria-label="Addendum" />
@@ -265,8 +274,8 @@ export function PcrEdit() {
           <h2>Review</h2>
           <Field label="Note to author (required when returning)"><textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} /></Field>
           <div className="actions">
-            <button disabled={act.busy} onClick={() => act.run(async () => { await post(`/api/pcrs/${id}/review`, { decision: 'return', note }); await loaded.reload(); })}>Return for correction</button>
-            <button className="primary" disabled={act.busy} onClick={() => act.run(async () => { await post(`/api/pcrs/${id}/review`, { decision: 'approve', note }); await loaded.reload(); })}>Approve and lock</button>
+            <button disabled={act.busy} onClick={() => act.run(async () => { await mut(api.pcr.review, { id: pid, decision: 'return', note }); })}>Return for correction</button>
+            <button className="primary" disabled={act.busy} onClick={() => act.run(async () => { await mut(api.pcr.review, { id: pid, decision: 'approve', note }); })}>Approve and lock</button>
           </div>
         </section>
       )}

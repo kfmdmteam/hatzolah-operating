@@ -7,25 +7,15 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "dev": "node --watch server/index.ts",
-    "dev:web": "vite",
+    "dev": "vite",
+    "dev:backend": "convex dev",
     "build": "vite build",
-    "start": "NODE_ENV=production node server/index.ts",
-    "migrate": "node server/migrate.ts",
-    "seed": "node server/seed.ts",
-    "vapid": "web-push generate-vapid-keys",
-    "rotate-keys": "node server/rotate-keys.ts",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p web/tsconfig.json",
-    "test": "node --test tests/api.test.ts"
+    "typecheck": "tsc --noEmit -p convex && tsc --noEmit -p web/tsconfig.json",
+    "test": "vitest run",
+    "vapid": "web-push generate-vapid-keys"
   },
   "dependencies": {
-    "@fastify/compress": "^9.3.1",
-    "@fastify/cookie": "^11.1.5",
-    "@fastify/helmet": "^13.2.1",
-    "@fastify/rate-limit": "^11.3.0",
-    "@fastify/static": "^11.0.0",
-    "fastify": "^5.12.9",
-    "pg": "^8.23.1",
+    "convex": "^1.51.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7",
@@ -33,13 +23,15 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@edge-runtime/vm": "^5.0.0",
     "@types/node": "^26.6.12",
-    "@types/pg": "^8.23.1",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@types/web-push": "^3.6.4",
     "@vitejs/plugin-react": "^6.3.1",
+    "convex-test": "^0.0.76",
     "typescript": "^7.0.2",
-    "vite": "^8.4.2"
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
   }
 }

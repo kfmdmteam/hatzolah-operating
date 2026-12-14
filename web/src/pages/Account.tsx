@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { ROLE_INFO } from '../../../shared.ts';
-import { api, get, post } from '../api.ts';
+import { act as callAction, api, mut, useQ } from '../api.ts';
 import { currentSubscription, disablePush, enablePush, pushBlocker } from '../push.ts';
-import { Err, Field, Modal, fmtDateTime, has, useAction, useAuth, useLoad } from '../ui.tsx';
+import { Err, Field, Modal, fmtDateTime, has, useAction, useAuth } from '../ui.tsx';
 
 export function PasswordForm({ onDone }: { onDone: () => unknown }) {
   const [current, setCurrent] = useState(''), [next, setNext] = useState(''), [again, setAgain] = useState('');
@@ -13,7 +13,7 @@ export function PasswordForm({ onDone }: { onDone: () => unknown }) {
     setOk(false);
     if (next !== again) return act.setError('The two new passwords do not match');
     act.run(async () => {
-      await post('/api/auth/password', { current, next });
+      await callAction(api.auth.changePassword, { current, next });
       setCurrent(''); setNext(''); setAgain(''); setOk(true);
       await onDone();
     });
@@ -41,13 +41,13 @@ export function TwoStep() {
     <div className="stack">
       <Err msg={act.error} />
       {me.totp_enabled ? (
-        <form className="stack" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await post('/api/auth/totp/disable', { password }); setPassword(''); await reload(); }); }}>
+        <form className="stack" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await callAction(api.auth.totpDisable, { password }); setPassword(''); await reload(); }); }}>
           <div className="alert ok">On. A code from your authenticator app is required at every sign-in.</div>
           <Field label="Password (to turn it off)"><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required /></Field>
           <button className="danger" disabled={act.busy}>Turn off two-step verification</button>
         </form>
       ) : setup ? (
-        <form className="stack" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await post('/api/auth/totp/enable', { code }); setSetup(undefined); setCode(''); await reload(); }); }}>
+        <form className="stack" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await mut(api.auth.totpEnable, { code }); setSetup(undefined); setCode(''); await reload(); }); }}>
           <p>In your authenticator app (Google Authenticator, Authy, 1Password…), add an account and enter this key by hand:</p>
           <code className="secret">{setup.secret.match(/.{1,4}/g)!.join(' ')}</code>
           <p className="muted small">Or open this link on the phone that has the app: <a href={setup.uri}>add to authenticator</a></p>
@@ -57,7 +57,7 @@ export function TwoStep() {
       ) : (
         <>
           <p className="muted">Adds a one-time code from your phone to every sign-in.</p>
-          <button className="primary" disabled={act.busy} onClick={() => act.run(async () => setSetup(await post('/api/auth/totp/setup')))}>Set up</button>
+          <button className="primary" disabled={act.busy} onClick={() => act.run(async () => setSetup(await callAction(api.auth.totpSetup)))}>Set up</button>
         </>
       )}
     </div>
@@ -65,7 +65,7 @@ export function TwoStep() {
 }
 
 export function Alerts() {
-  const { data, reload } = useLoad(() => get('/api/push'), []);
+  const { data, reload } = useQ(api.push.status);
   const [here, setHere] = useState<boolean>();
   const [msg, setMsg] = useState('');
   const act = useAction();
@@ -83,11 +83,11 @@ export function Alerts() {
         : <p className="muted">Get a notification with the address and nature of every new call on this phone or computer, even when the app is closed.</p>}
       <div className="actions left">
         {data.publicKey && !here && !blocker && <button className="primary" disabled={act.busy} onClick={() => act.run(async () => { await enablePush(); await check(); await reload(); })}>Turn on alerts on this device</button>}
-        {here && <button disabled={act.busy} onClick={() => act.run(async () => { const r = await post('/api/push/test'); setMsg(r.sent ? 'Test alert sent - it should appear in a few seconds.' : 'The alert could not be delivered to any device.'); })}>Send a test alert</button>}
+        {here && <button disabled={act.busy} onClick={() => act.run(async () => { const r = await callAction(api.push.test); setMsg(r.sent ? 'Test alert sent - it should appear in a few seconds.' : 'The alert could not be delivered to any device.'); })}>Send a test alert</button>}
         {here && <button disabled={act.busy} onClick={() => act.run(async () => { await disablePush(); await check(); await reload(); })}>Turn off on this device</button>}
       </div>
       <Field label="Alert me about new calls" hint={`${data.devices} device${data.devices === 1 ? '' : 's'} registered to your account.`}>
-        <select value={data.alerts} disabled={act.busy} onChange={(e) => act.run(async () => { await api('PUT', '/api/push/alerts', { alerts: e.target.value }); await reload(); })}>
+        <select value={data.alerts} disabled={act.busy} onChange={(e) => act.run(async () => { await mut(api.push.setAlerts, { alerts: e.target.value as 'all' | 'on_duty' | 'off' }); await reload(); })}>
           <option value="all">Always</option><option value="on_duty">Only while I am marked available</option><option value="off">Never</option>
         </select>
       </Field>
@@ -104,7 +104,7 @@ export function IncidentForm({ onClose }: { onClose: () => void }) {
       {done ? (
         <div className="stack"><div className="alert ok">Reported. The privacy officer has it and may contact you.</div><div className="actions"><button className="primary" onClick={onClose}>Close</button></div></div>
       ) : (
-        <form className="stack" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await post('/api/incidents', { title, details }); setDone(true); }); }}>
+        <form className="stack" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await mut(api.privacy.reportIncident, { title, details }); setDone(true); }); }}>
           <p className="muted">Lost or stolen phone, information sent to the wrong person, someone looking at records they should not, a shared password - report it even if you are not sure.</p>
           <Err msg={act.error} />
           <Field label="What happened (short)"><input value={title} onChange={(e) => setTitle(e.target.value)} required minLength={3} maxLength={160} autoFocus /></Field>
@@ -117,7 +117,7 @@ export function IncidentForm({ onClose }: { onClose: () => void }) {
 }
 
 function Security() {
-  const { data, error, reload } = useLoad(() => get('/api/auth/security'), []);
+  const { data, error, reload } = useQ(api.auth.security);
   const act = useAction();
   if (!data) return <Err msg={error} />;
   return (
@@ -125,13 +125,13 @@ function Security() {
       <Err msg={act.error} />
       <ul className="plain">
         {data.sessions.map((s: any, i: number) => (
-          <li key={i}>{s.current ? <b>This device</b> : 'Another device'} · signed in {fmtDateTime(s.created_at)} · last active {fmtDateTime(s.last_seen)}<br /><span className="muted small">{s.ip} · {s.user_agent}</span></li>
+          <li key={i}>{s.current ? <b>This device</b> : 'Another device'} · signed in {fmtDateTime(s.created_at)} · last active {fmtDateTime(s.last_seen)}<br /><span className="muted small">{s.user_agent}</span></li>
         ))}
       </ul>
-      {data.sessions.length > 1 && <button disabled={act.busy} onClick={() => act.run(async () => { await post('/api/auth/sessions/revoke-others'); await reload(); })}>Sign out all other devices</button>}
+      {data.sessions.length > 1 && <button disabled={act.busy} onClick={() => act.run(async () => { await mut(api.auth.revokeOthers); await reload(); })}>Sign out all other devices</button>}
       <h3>Recent sign-in activity</h3>
       <ul className="plain">
-        {data.activity.map((a: any, i: number) => <li key={i} className={a.action === 'login.failed' ? 'errtext' : ''}>{fmtDateTime(a.at)} · {a.action === 'login.ok' ? 'Signed in' : 'Failed attempt'} · <span className="mono">{a.ip}</span></li>)}
+        {data.activity.map((a: any, i: number) => <li key={i} className={a.action === 'login.failed' ? 'errtext' : ''}>{fmtDateTime(a.at)} · {a.action === 'login.ok' ? 'Signed in' : 'Failed attempt'}</li>)}
       </ul>
     </div>
   );

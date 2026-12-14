@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { get, post } from '../api.ts';
-import { Err, Loading, Status, fmtDateTime, isReviewer, useAction, useAuth, useLoad } from '../ui.tsx';
+import { api, mut, useQ } from '../api.ts';
+import { Err, Loading, Status, fmtDateTime, isReviewer, useAction, useAuth } from '../ui.tsx';
 
 export function PcrList() {
   const { me } = useAuth();
   const nav = useNavigate();
   const [scope, setScope] = useState<'mine' | 'review' | 'all'>(isReviewer(me) ? 'review' : 'mine');
-  const { data, error } = useLoad(() => get(`/api/pcrs?scope=${scope}`), [scope], ['pcrs', 'calls']);
+  const { data, error } = useQ(api.pcr.list, { scope });
   const act = useAction();
   return (
     <div className="stack">
@@ -29,7 +29,7 @@ export function PcrList() {
                 {data.missing.map((c: any) => (
                   <li key={c.id}>
                     <Link to={`/calls/${c.id}`}>#{c.call_number}</Link> · {c.nature} · {fmtDateTime(c.created_at)}{' '}
-                    <button className="small" disabled={act.busy} onClick={() => act.run(async () => nav(`/pcrs/${(await post(`/api/calls/${c.id}/pcrs`)).id}`))}>Start report</button>
+                    <button className="small" disabled={act.busy} onClick={() => act.run(async () => nav(`/pcrs/${(await mut(api.pcr.create, { call_id: c.id })).id}`))}>Start report</button>
                   </li>
                 ))}
               </ul>

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { get } from '../api.ts';
-import { Err, Field, Loading, daysAgo, fmtDate, fmtDateTime, fmtDur, today, useLoad } from '../ui.tsx';
+import { api, mut, useQ } from '../api.ts';
+import { Err, Field, Loading, daysAgo, fmtDate, fmtDateTime, fmtDur, today, useAction } from '../ui.tsx';
 
 type Row = { label: string | number; n: number };
 
@@ -52,12 +52,25 @@ const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 export function Reports() {
   const [tab, setTab] = useState<'summary' | 'members' | 'compliance'>('summary');
   const [from, setFrom] = useState(daysAgo(30)), [to, setTo] = useState(today());
-  const range = `from=${from}&to=${to}`;
   const valid = /^\d{4}-\d\d-\d\d$/.test(from) && /^\d{4}-\d\d-\d\d$/.test(to) && from <= to;
-  const { data, error } = useLoad(
-    () => (!valid && tab !== 'compliance' ? Promise.reject(new Error('Choose a valid date range')) : get(tab === 'compliance' ? '/api/reports/compliance' : `/api/reports/${tab}?${range}`)).then((d) => ({ tab, d })),
-    [tab, range], tab === 'compliance' ? ['pcrs', 'calls'] : []);
-  const d = data?.tab === tab ? data.d : undefined;
+  const ok = valid ? { from, to } : 'skip' as const;
+  const summary = useQ(api.stats.summary, tab === 'summary' ? ok : 'skip');
+  const members = useQ(api.stats.members, tab === 'members' ? ok : 'skip');
+  const compliance = useQ(api.stats.compliance, tab === 'compliance' ? {} : 'skip');
+  const cur = tab === 'summary' ? summary : tab === 'members' ? members : compliance;
+  const d: any = cur.data;
+  const error = cur.error || (!valid && tab !== 'compliance' ? 'Choose a valid date range' : '');
+  const exp = useAction();
+  const download = () => exp.run(async () => {
+    const { rows, truncated } = await mut(api.stats.exportCalls, { from, to });
+    const cols = ['call_number', 'date', 'time', 'priority', 'nature', 'zone', 'status', 'disposition', 'hospital', 'seconds_to_enroute', 'seconds_to_on_scene', 'seconds_total', 'als_requested', 'alarms'];
+    const cell = (v: unknown) => { let t = v === null || v === undefined ? '' : String(v); if (/^[=+\-@\t\r]/.test(t)) t = `'${t}`; return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+    const lines = rows.map((r: any) => { const at = new Date(r.created_at); return cols.map((c) => cell(c === 'date' ? at.toLocaleDateString('en-CA') : c === 'time' ? at.toTimeString().slice(0, 8) : r[c])).join(','); });
+    const url = URL.createObjectURL(new Blob([[cols.join(','), ...lines].join('\r\n')], { type: 'text/csv' }));
+    Object.assign(document.createElement('a'), { href: url, download: `calls_${from}_${to}.csv` }).click();
+    URL.revokeObjectURL(url);
+    if (truncated) throw new Error('The export was cut off at 5,000 calls. Choose a shorter date range for the rest.');
+  });
   const preset = (n: number) => { setFrom(daysAgo(n)); setTo(today()); };
   return (
     <div className="stack">
@@ -67,27 +80,29 @@ export function Reports() {
           {(['summary', 'members', 'compliance'] as const).map((t) => <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{{ summary: 'Calls', members: 'Members', compliance: 'Compliance' }[t]}</button>)}
         </div>
       </div>
+      {tab === 'members' && <p className="muted small">Member figures are kept by calendar month: the range below is widened to whole months.</p>}
       {tab !== 'compliance' && (
         <div className="filters">
           <Field label="From"><input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} /></Field>
           <Field label="To"><input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} /></Field>
           <button onClick={() => preset(7)}>7 days</button><button onClick={() => preset(30)}>30 days</button><button onClick={() => preset(90)}>90 days</button>
           <button onClick={() => { setFrom(`${today().slice(0, 4)}-01-01`); setTo(today()); }}>This year</button>
-          {valid && <a className="button" href={`/api/reports/calls.csv?${range}`} download>Download CSV</a>}
+          {valid && <button disabled={exp.busy} onClick={download}>Download CSV</button>}
         </div>
       )}
-      <Err msg={error} />
+      <Err msg={error || exp.error} />
       {!d ? !error && <Loading /> : tab === 'summary' ? (
         <>
           <div className="tiles">
             <Tile label="Calls" value={d.totals.calls} sub={`${d.totals.cancelled} cancelled`} />
             <Tile label="ALS requested" value={d.totals.als} />
+            <Tile label="Deadline alarms" value={d.totals.alarms} sub="missed an assignment, en-route or on-scene deadline" />
             <Tile label="Transported" value={d.totals.transported} sub={d.totals.calls ? `${Math.round((100 * d.totals.transported) / d.totals.calls)}% of calls` : undefined} />
-            <Tile label="Median time to on scene" value={fmtDur(d.times.scene_median)} sub={`90th percentile ${fmtDur(d.times.scene_p90)} · ${d.times.measured} calls measured`} />
+            <Tile label="Median time to on scene" value={fmtDur(d.times.scene_median)} sub={`90th percentile ${fmtDur(d.times.scene_p90)} · ${d.times.measured} calls measured · to the nearest ${d.times.resolution} s`} />
             <Tile label="Median time to en route" value={fmtDur(d.times.roll_median)} sub={`90th percentile ${fmtDur(d.times.roll_p90)}`} />
             <Tile label="Median call length" value={fmtDur(d.times.total_median)} />
           </div>
-          <p className="muted small">Times are measured from when the call was created. Patient-level breakdowns come from submitted reports only and contain no identifying details.</p>
+          <p className="muted small">Times are measured from when the call was created. Patient-level breakdowns come from approved reports only and contain no identifying details.</p>
           <div className="chartgrid">
             <Columns title="Calls per day" rows={d.daily.map((r: any) => ({ label: r.label.slice(5), n: r.n, tip: fmtDate(r.label) }))} every={Math.ceil(d.daily.length / 10)} />
             <Columns title="Calls by hour of day" every={3}

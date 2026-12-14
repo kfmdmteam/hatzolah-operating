@@ -116,6 +116,10 @@ table.entry td { padding: .2rem; border: 0; min-width: 84px; } table.entry td.gr
 .col:first-child::after { left: 0; transform: none; } .col:last-child::after { left: auto; right: 0; transform: none; }
 
 .actions.left { justify-content: flex-start; }
+.linkdown { position: sticky; top: 0; z-index: 30; background: var(--p1); color: var(--surface); font-weight: 700; padding: .6rem 1rem; text-align: center; }
+.alarm { background: var(--p1); color: var(--surface); font-weight: 700; padding: .35rem .6rem; border-radius: 6px; margin-bottom: .3rem; }
+.alarm span { font-weight: 400; opacity: .9; margin-left: .4rem; }
+.deadline { font-size: .85rem; color: var(--muted); font-variant-numeric: tabular-nums; } .deadline.soon { color: var(--p1); font-weight: 700; }
 .alert.notice { display: flex; gap: .6rem; align-items: center; margin-bottom: .8rem; background: var(--warn-bg); } .alert.notice button { margin-left: auto; }
 .login .card.widecard { max-width: 640px; }
 .policy { padding-left: 1.2rem; display: flex; flex-direction: column; gap: .5rem; margin: 0; }

@@ -1,6 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { STATUS_LABEL, type Role } from '../../shared.ts';
-import { post } from './api.ts';
+import { api, mut } from './api.ts';
 
 export type Me = {
   id: string; unit_number: string; first_name: string; last_name: string; roles: Role[]; gate: null | 'password_change' | 'policy_ack' | 'totp_setup';
@@ -12,35 +12,6 @@ export const has = (me: Me, ...roles: Role[]) => roles.some((r) => me.roles.incl
 export const isStaff = (me: Me) => has(me, 'admin', 'supervisor', 'dispatcher');
 export const isReviewer = (me: Me) => has(me, 'admin', 'supervisor');
 export const seesCalls = (me: Me) => has(me, 'admin', 'supervisor', 'dispatcher', 'member');
-
-/** Load data, and reload whenever the server announces a change on one of `topics`. */
-export function useLoad<T>(fn: () => Promise<T>, deps: unknown[], topics: string[] = []) {
-  const [data, setData] = useState<T>();
-  const [error, setError] = useState('');
-  const seq = useRef(0);
-  const reload = useCallback(async () => {
-    const mine = ++seq.current;
-    try {
-      const d = await fn();
-      if (mine === seq.current) { setData(d); setError(''); }
-    } catch (e: any) {
-      if (mine === seq.current) setError(e.message);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps);
-  useEffect(() => { reload(); }, [reload]);
-  useEffect(() => {
-    if (!topics.length) return;
-    const on = (e: Event) => {
-      const t = (e as CustomEvent).detail;
-      if (t === 'resync' || topics.includes(t)) reload();
-    };
-    window.addEventListener('ems:live', on);
-    return () => window.removeEventListener('ems:live', on);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reload, topics.join()]);
-  return { data, error, reload };
-}
 
 export function useNow(ms = 1000) {
   const [now, setNow] = useState(Date.now());
@@ -96,9 +67,10 @@ export const Priority = ({ p }: { p: number }) => <span className={`chip p${p}`}
 
 const tf = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hour12: false });
 const df = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-export const fmtTime = (t?: string | null) => (t ? tf.format(new Date(t)) : '—');
-export const fmtDate = (t?: string | null) => (t ? df.format(new Date(t.length === 10 ? `${t}T12:00:00` : t)) : '—');
-export const fmtDateTime = (t?: string | null) => (t ? `${fmtDate(t)} ${fmtTime(t)}` : '—');
+type When = string | number | null | undefined;
+export const fmtTime = (t: When) => (t ? tf.format(new Date(t)) : '—');
+export const fmtDate = (t: When) => (t ? df.format(new Date(typeof t === 'string' && t.length === 10 ? `${t}T12:00:00` : t)) : '—');
+export const fmtDateTime = (t: When) => (t ? `${fmtDate(t)} ${fmtTime(t)}` : '—');
 export function fmtDur(secs?: number | null) {
   if (secs === null || secs === undefined || !Number.isFinite(secs)) return '—';
   const s = Math.max(0, Math.round(secs));
@@ -115,7 +87,7 @@ export function Restricted({ entity, id, onGranted }: { entity: 'call' | 'pcr'; 
   const act = useAction();
   if (!has(me, 'member', 'dispatcher')) return <Err msg="You do not have access to this record." />;
   return (
-    <form className="card stack narrow" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await post('/api/emergency-access', { entity, entity_id: id, reason }); onGranted(); }); }}>
+    <form className="card stack narrow" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await mut(api.privacy.requestEmergency, { entity, entity_id: id, reason }); onGranted(); }); }}>
       <h2>Restricted record</h2>
       <p>You were not on this call, so this record is not open to you. If you need it <b>right now for patient care or an urgent operational reason</b>, you can use emergency access.</p>
       <div className="alert">Emergency access lasts 60 minutes, is recorded under your name with your reason, and every use is reviewed by the privacy officer.</div>
@@ -124,4 +96,25 @@ export function Restricted({ entity, id, onGranted }: { entity: 'call' | 'pcr'; 
       <div className="actions"><button className="danger" disabled={act.busy}>Use emergency access</button></div>
     </form>
   );
+}
+
+/**
+ * Audited access to a closed call or a patient report: asks the server to open the record (which writes the audit
+ * entry and issues a 15-minute grant), and renews the grant while the page stays open.
+ */
+export function useOpened(entity: 'call' | 'pcr', id: string | undefined) {
+  const [state, setState] = useState<'opening' | 'ok' | 'restricted' | 'error'>('opening');
+  const [error, setError] = useState('');
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (!id) return;
+    let live = true;
+    const open = () => (entity === 'call' ? mut(api.calls.open, { id: id as any }) : mut(api.pcr.open, { id: id as any }))
+      .then(() => { if (live) setState('ok'); }, (e) => { if (live) { setState(e.code === 'restricted' ? 'restricted' : 'error'); setError(e.message); } });
+    setState('opening');
+    open();
+    const renew = setInterval(open, 10 * 60_000);
+    return () => { live = false; clearInterval(renew); };
+  }, [entity, id, tick]);
+  return { state, error, retry: () => setTick((t) => t + 1) };
 }

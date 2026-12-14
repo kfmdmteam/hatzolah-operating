@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ROLE_INFO, type Role } from '../../../shared.ts';
-import { api, get, post } from '../api.ts';
-import { Err, Field, Loading, Modal, fmtDate, fmtDateTime, useAction, useLoad } from '../ui.tsx';
+import { api, mut, useQ } from '../api.ts';
+import { Err, Field, Loading, Modal, fmtDate, fmtDateTime, useAction } from '../ui.tsx';
 import { Audit } from './Admin.tsx';
 
 function Workforce() {
-  const { data, error } = useLoad(() => get('/api/privacy/workforce'), []);
+  const { data, error } = useQ(api.privacy.workforce);
   if (!data) return error ? <Err msg={error} /> : <Loading />;
   const bad = data.rows.filter((r: any) => r.issues.length).length;
   return (
@@ -30,7 +30,7 @@ function Workforce() {
 
 function AccessReport() {
   const [days, setDays] = useState(30);
-  const { data, error } = useLoad(() => get(`/api/privacy/access-report?days=${days}`), [days]);
+  const { data, error } = useQ(api.privacy.accessReport, { days });
   return (
     <div className="stack">
       <div className="filters">
@@ -57,8 +57,8 @@ function AccessReport() {
 }
 
 function Emergency() {
-  const { data, error, reload } = useLoad(() => get('/api/privacy/emergency'), []);
-  const [notes, setNotes] = useState<Record<number, string>>({});
+  const { data, error } = useQ(api.privacy.emergencyList);
+  const [notes, setNotes] = useState<Record<string, string>>({});
   const act = useAction();
   if (!data) return error ? <Err msg={error} /> : <Loading />;
   return (
@@ -70,7 +70,7 @@ function Emergency() {
           <p><b>{r.unit_number}</b> {r.name} · {fmtDateTime(r.at)} · {r.entity === 'pcr' ? 'patient care report' : 'call record'} for call #{r.call_number ?? '?'}</p>
           <p>Reason given: “{r.reason}”</p>
           {r.reviewed_at ? <p className="muted">Reviewed by {r.reviewer} on {fmtDateTime(r.reviewed_at)}: {r.review_note}</p> : (
-            <form className="row" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await post(`/api/privacy/emergency/${r.id}/review`, { note: notes[r.id] ?? '' }); await reload(); }); }}>
+            <form className="row" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await mut(api.privacy.reviewEmergency, { id: r.id, note: notes[r.id] ?? '' }); }); }}>
               <input value={notes[r.id] ?? ''} onChange={(e) => setNotes({ ...notes, [r.id]: e.target.value })} placeholder="Your finding (e.g. confirmed with ER; appropriate)" required aria-label="Review finding" />
               <button className="primary" disabled={act.busy}>Mark reviewed</button>
             </form>
@@ -83,7 +83,7 @@ function Emergency() {
 }
 
 function DisclosureLog() {
-  const { data, error } = useLoad(() => get('/api/privacy/disclosures'), []);
+  const { data, error } = useQ(api.privacy.disclosures, {});
   if (!data) return error ? <Err msg={error} /> : <Loading />;
   return (
     <div className="stack">
@@ -107,7 +107,7 @@ function IncidentEdit({ inc, onClose }: { inc: any; onClose: () => void }) {
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
   return (
     <Modal title={inc.title} onClose={onClose} wide>
-      <form className="grid" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await api('PATCH', `/api/privacy/incidents/${inc.id}`, { ...f, breach: f.breach === '' ? null : f.breach === 'true' }); onClose(); }); }}>
+      <form className="grid" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await mut(api.privacy.updateIncident, { id: inc.id, ...f, breach: f.breach === '' ? null : f.breach === 'true' }); onClose(); }); }}>
         <p className="wide">Reported by <b>{inc.reporter}</b> on {fmtDateTime(inc.opened_at)}</p>
         <p className="wide notes">{inc.details}</p>
         <Err msg={act.error} />
@@ -124,7 +124,7 @@ function IncidentEdit({ inc, onClose }: { inc: any; onClose: () => void }) {
 }
 
 function Incidents() {
-  const { data, error, reload } = useLoad(() => get('/api/privacy/incidents'), []);
+  const { data, error } = useQ(api.privacy.incidents);
   const [edit, setEdit] = useState<any>();
   if (!data) return error ? <Err msg={error} /> : <Loading />;
   return (
@@ -140,7 +140,7 @@ function Incidents() {
           </tbody>
         </table>
       </div>
-      {edit && <IncidentEdit inc={edit} onClose={() => { setEdit(undefined); reload(); }} />}
+      {edit && <IncidentEdit inc={edit} onClose={() => setEdit(undefined)} />}
     </div>
   );
 }

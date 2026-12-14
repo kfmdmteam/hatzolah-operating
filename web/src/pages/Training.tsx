@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { CME_CATEGORIES, CREDENTIAL_KINDS } from '../../../shared.ts';
-import { api, get, post } from '../api.ts';
-import { Err, Field, Loading, fmtDate, has, today, useAction, useAuth, useLoad } from '../ui.tsx';
+import { api, mut, useQ } from '../api.ts';
+import { Err, Field, Loading, fmtDate, has, today, useAction, useAuth } from '../ui.tsx';
 
 export function Credentials({ memberId, manage }: { memberId: string; manage: boolean }) {
-  const { data, error, reload } = useLoad(() => get(`/api/members/${memberId}/credentials`), [memberId]);
+  const { data, error } = useQ(api.ops.credentials, { member_id: memberId as any });
   const blank = { kind: '', number: '', issued_on: '', expires_on: '', notes: '' };
   const [f, setF] = useState(blank);
   const act = useAction();
@@ -19,14 +19,14 @@ export function Credentials({ memberId, manage }: { memberId: string; manage: bo
             {data?.credentials.map((c: any) => (
               <tr key={c.id}><td><b>{c.kind}</b></td><td>{c.number || '—'}</td><td>{fmtDate(c.issued_on)}</td>
                 <td className={c.expires_on && c.expires_on < today() ? 'errtext' : ''}>{fmtDate(c.expires_on)}{c.expires_on && c.expires_on < today() && ' (expired)'}</td><td>{c.notes}</td>
-                <td>{manage && <button className="small" disabled={act.busy} onClick={() => { if (confirm(`Remove ${c.kind}?`)) act.run(async () => { await api('DELETE', `/api/credentials/${c.id}`); await reload(); }); }}>Remove</button>}</td></tr>
+                <td>{manage && <button className="small" disabled={act.busy} onClick={() => { if (confirm(`Remove ${c.kind}?`)) act.run(async () => { await mut(api.ops.removeCredential, { id: c.id }); }); }}>Remove</button>}</td></tr>
             ))}
             {data && !data.credentials.length && <tr><td colSpan={6} className="muted">No certificates on file.</td></tr>}
           </tbody>
         </table>
       </div>
       {manage && (
-        <form className="filters" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await post(`/api/members/${memberId}/credentials`, { ...f, issued_on: f.issued_on || null, expires_on: f.expires_on || null }); setF(blank); await reload(); }); }}>
+        <form className="filters" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await mut(api.ops.addCredential, { member_id: memberId as any, ...f, issued_on: f.issued_on || undefined, expires_on: f.expires_on || undefined }); setF(blank); }); }}>
           <Field label="Certificate"><select value={f.kind} onChange={set('kind')} required><option value="">Choose…</option>{CREDENTIAL_KINDS.map((k) => <option key={k}>{k}</option>)}</select></Field>
           <Field label="Number"><input value={f.number} onChange={set('number')} /></Field>
           <Field label="Issued"><input type="date" value={f.issued_on} onChange={set('issued_on')} /></Field>
@@ -44,7 +44,7 @@ export function Training() {
   const manager = has(me, 'admin', 'supervisor');
   const [from, setFrom] = useState(`${new Date().getFullYear() - 2}-01-01`);
   const [who, setWho] = useState('');
-  const { data, error, reload } = useLoad(() => get(`/api/cme?from=${from}${overseer && who ? `&member_id=${who}` : ''}`), [from, who]);
+  const { data, error } = useQ(api.ops.cme, { from, member_id: overseer && who ? (who as any) : undefined });
   const blank = { completed_on: today(), topic: '', category: 'General', hours: '', provider: '' };
   const [f, setF] = useState(blank);
   const act = useAction();
@@ -52,7 +52,7 @@ export function Training() {
   const target = overseer ? who || (has(me, 'member') ? me.id : '') : me.id;
   const add = (e: React.FormEvent) => {
     e.preventDefault();
-    act.run(async () => { await post('/api/cme', { ...f, hours: Number(f.hours), member_id: manager && who ? who : undefined }); setF(blank); await reload(); });
+    act.run(async () => { await mut(api.ops.addCme, { ...f, hours: Number(f.hours), member_id: manager && who ? (who as any) : undefined }); setF(blank); });
   };
   const mine = data?.records.filter((r: any) => !overseer || !who || r.member_id === who) ?? [];
   const sum = mine.reduce((a: number, r: any) => a + Number(r.hours), 0);
@@ -90,8 +90,8 @@ export function Training() {
                     <tr key={r.id}>{overseer && <td><b>{r.unit_number}</b></td>}<td>{fmtDate(r.completed_on)}</td><td>{r.topic}</td><td>{r.category}</td><td>{r.provider || '—'}</td><td className="num">{Number(r.hours)}</td>
                       <td>{r.verifier ? `by ${r.verifier}` : <span className="muted">Not yet</span>}</td>
                       <td>
-                        {manager && !r.verifier && r.member_id !== me.id && <button className="small" disabled={act.busy} onClick={() => act.run(async () => { await post(`/api/cme/${r.id}/verify`); await reload(); })}>Verify</button>}
-                        {(manager || (r.member_id === me.id && !r.verifier)) && <button className="small ghost" disabled={act.busy} onClick={() => { if (confirm('Remove this entry?')) act.run(async () => { await api('DELETE', `/api/cme/${r.id}`); await reload(); }); }}>Remove</button>}
+                        {manager && !r.verifier && r.member_id !== me.id && <button className="small" disabled={act.busy} onClick={() => act.run(async () => { await mut(api.ops.verifyCme, { id: r.id }); })}>Verify</button>}
+                        {(manager || (r.member_id === me.id && !r.verifier)) && <button className="small ghost" disabled={act.busy} onClick={() => { if (confirm('Remove this entry?')) act.run(async () => { await mut(api.ops.removeCme, { id: r.id }); }); }}>Remove</button>}
                       </td></tr>
                   ))}
                   {!mine.length && <tr><td colSpan={8} className="muted">No CME recorded in this period.</td></tr>}
