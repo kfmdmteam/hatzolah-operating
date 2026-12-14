@@ -60,7 +60,7 @@ function Login({ onDone, notice }: { onDone: (s: { token: string; lastLogin: num
       <main className="login">
         <div className="stack">
           {notice && <div className="alert">{notice}</div>}
-          {isLoading ? <div className="muted pad">Loading…</div> : <SignIn routing="hash" />}
+          {isLoading ? <div className="muted pad">Loading…</div> : <SignIn routing="hash" withSignUp />}
           <p className="muted small">Authorized members only. Access to patient information is logged.</p>
         </div>
       </main>
@@ -202,7 +202,7 @@ function App() {
 }
 
 createRoot(document.getElementById('root')!).render(<StrictMode>
-    <ClerkProvider publishableKey={import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string} afterSignOutUrl="/">
+    <ClerkProvider publishableKey={import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string} afterSignOutUrl="/" signInFallbackRedirectUrl="/" signUpFallbackRedirectUrl="/">
       <ConvexProviderWithClerk client={convex} useAuth={useClerkAuth}><BrowserRouter><App /></BrowserRouter></ConvexProviderWithClerk>
     </ClerkProvider>
   </StrictMode>);
