@@ -1,49 +1,22 @@
+import { useClerk } from '@clerk/react';
 import { useEffect, useState } from 'react';
 import { ROLE_INFO } from '../../../shared.ts';
 import { act as callAction, api, mut, useQ } from '../api.ts';
 import { currentSubscription, disablePush, enablePush, pushBlocker } from '../push.ts';
 import { Err, Field, Modal, fmtDateTime, has, useAction, useAuth } from '../ui.tsx';
 
-export function PasswordForm({ onDone }: { onDone: () => unknown }) {
-  const [current, setCurrent] = useState(''), [next, setNext] = useState(''), [again, setAgain] = useState('');
-  const [ok, setOk] = useState(false);
-  const act = useAction();
-  const submit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setOk(false);
-    if (next !== again) return act.setError('The two new passwords do not match');
-    act.run(async () => {
-      await callAction(api.auth.changePassword, { current, next });
-      setCurrent(''); setNext(''); setAgain(''); setOk(true);
-      await onDone();
-    });
-  };
-  return (
-    <form onSubmit={submit} className="stack">
-      <Err msg={act.error} />
-      {ok && <div className="alert ok">Password changed. Other devices were signed out.</div>}
-      <Field label="Current password"><input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" required /></Field>
-      <Field label="New password" hint="At least 12 characters. A phrase of several words works well.">
-        <input type="password" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" minLength={12} required />
-      </Field>
-      <Field label="New password again"><input type="password" value={again} onChange={(e) => setAgain(e.target.value)} autoComplete="new-password" required /></Field>
-      <button className="primary" disabled={act.busy}>Change password</button>
-    </form>
-  );
-}
-
 export function TwoStep() {
   const { me, reload } = useAuth();
   const [setup, setSetup] = useState<{ secret: string; uri: string }>();
-  const [code, setCode] = useState(''), [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
   const act = useAction();
   return (
     <div className="stack">
       <Err msg={act.error} />
       {me.totp_enabled ? (
-        <form className="stack" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await callAction(api.auth.totpDisable, { password }); setPassword(''); await reload(); }); }}>
+        <form className="stack" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await mut(api.auth.totpDisable, { code }); setCode(''); await reload(); }); }}>
           <div className="alert ok">On. A code from your authenticator app is required at every sign-in.</div>
-          <Field label="Password (to turn it off)"><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required /></Field>
+          <Field label="Current 6-digit code (to turn it off)"><input value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" required /></Field>
           <button className="danger" disabled={act.busy}>Turn off two-step verification</button>
         </form>
       ) : setup ? (
@@ -139,13 +112,14 @@ function Security() {
 
 export function Account() {
   const { me } = useAuth();
+  const clerk = useClerk();
   const [reporting, setReporting] = useState(false);
   return (
     <div className="narrow stack">
       <h1>{me.first_name} {me.last_name} <span className="muted">· {me.unit_number}</span></h1>
       <p className="muted">{me.roles.map((r) => ROLE_INFO[r][0]).join(' · ')}</p>
       {has(me, 'member', 'dispatcher', 'supervisor', 'admin') && <section className="card"><h2>Call alerts on this device</h2><Alerts /></section>}
-      <section className="card"><h2>Password</h2><PasswordForm onDone={() => {}} /></section>
+      <section className="card stack"><h2>Password and email</h2><div className="actions left"><button onClick={() => clerk.openUserProfile()}>Manage sign-in</button></div></section>
       <section className="card"><h2>Two-step verification</h2><TwoStep /></section>
       <section className="card"><h2>Where you are signed in</h2><Security /></section>
       <section className="card stack">

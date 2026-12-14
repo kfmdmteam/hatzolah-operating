@@ -28,7 +28,7 @@ export class ApiError extends Error {
   code: string;
   constructor(message: string, code: string) { super(message); this.code = code; }
 }
-const AUTH_CODES = /^(unauthenticated|password_change_required|policy_ack_required|totp_setup_required)$/;
+const AUTH_CODES = /^(unauthenticated|policy_ack_required|totp_setup_required)$/;
 function toError(e: unknown): ApiError {
   if (e instanceof ApiError) return e;
   const data = e instanceof ConvexError ? (e.data as any) : null;
@@ -52,8 +52,12 @@ export const mut = <F extends FunctionReference<'mutation'>>(ref: F, args?: NoTo
   confirmed(convex.mutation(ref, { ...(args as any), token } as any));
 export const act = <F extends FunctionReference<'action'>>(ref: F, args?: NoToken<FunctionArgs<F>>): Promise<FunctionReturnType<F>> =>
   convex.action(ref, { ...(args as any), token } as any).catch((e) => { throw toError(e); });
-export const login = (args: { unit: string; password: string; totp?: string }) =>
-  convex.action(api.auth.login, { ...args, user_agent: navigator.userAgent }).catch((e) => { throw toError(e); });
+// Exchanges a Clerk sign-in for the app's own session. Not routed through toError's sign-out event: there is no session yet.
+export const login = (totp?: string) =>
+  convex.action(api.auth.login, { totp, user_agent: navigator.userAgent }).catch((e) => {
+    const d = e instanceof ConvexError ? (e.data as any) : null;
+    throw new ApiError(d?.message ?? 'Could not reach the server. Check the connection and try again.', d?.code ?? 'server');
+  });
 
 /** Live query. Keeps showing the last good data if the query later fails, and says so via `error`. */
 export function useQ<F extends FunctionReference<'query'>>(ref: F, args: NoToken<FunctionArgs<F>> | 'skip' = {} as any) {

@@ -1,23 +1,10 @@
 import { useState } from 'react';
 import { CERT_LEVELS, ROLES, ROLE_INFO, type Role } from '../../../shared.ts';
 import { Credentials } from './Training.tsx';
-import { act as callAction, api, mut, useQ } from '../api.ts';
+import { api, mut, useQ } from '../api.ts';
 import { Err, Field, Loading, Modal, fmtDate, fmtDateTime, today, useAction } from '../ui.tsx';
 
-function TempPassword({ unit, password, onClose }: { unit: string; password: string; onClose: () => void }) {
-  return (
-    <Modal title={`Temporary password for ${unit}`} onClose={onClose}>
-      <div className="stack">
-        <p>Give this to the member directly (in person or by phone). They must choose their own password at first sign-in.</p>
-        <code className="secret">{password}</code>
-        <p className="muted small">It is shown only once and is not stored in readable form.</p>
-        <div className="actions"><button className="primary" onClick={onClose}>Done</button></div>
-      </div>
-    </Modal>
-  );
-}
-
-function MemberForm({ member, onClose, onTemp }: { member?: any; onClose: () => void; onTemp: (unit: string, pw: string) => void }) {
+function MemberForm({ member, onClose }: { member?: any; onClose: () => void }) {
   const [f, setF] = useState({
     unit_number: '', first_name: '', last_name: '', phone: '', email: '', roles: ['member'] as Role[], cert_level: 'EMT', active: true,
     ...(member ?? {}), cert_expires: member?.cert_expires ?? '', cpr_expires: member?.cpr_expires ?? '', hipaa_training_on: member?.hipaa_training_on ?? '',
@@ -32,13 +19,13 @@ function MemberForm({ member, onClose, onTemp }: { member?: any; onClose: () => 
     e.preventDefault();
     act.run(async () => {
       if (member) await mut(api.members.update, { id: member.id, ...body() });
-      else onTemp(f.unit_number, (await callAction(api.members.create, body())).temp_password);
+      else await mut(api.members.create, body());
       onClose();
     });
   };
   const reset = (reset_totp: boolean) => {
-    if (!confirm(`Reset the password for ${member.unit_number}? They will be signed out everywhere.`)) return;
-    act.run(async () => { onTemp(member.unit_number, (await callAction(api.members.resetPassword, { id: member.id, reset_totp })).temp_password); onClose(); });
+    if (!confirm(`Sign ${member.unit_number} out everywhere${reset_totp ? ' and remove their two-step verification' : ''}?`)) return;
+    act.run(async () => { await mut(api.members.resetAccess, { id: member.id, reset_totp }); onClose(); });
   };
   return (
     <Modal title={member ? `Edit ${member.unit_number}` : 'Add member'} onClose={onClose} wide>
@@ -57,15 +44,15 @@ function MemberForm({ member, onClose, onTemp }: { member?: any; onClose: () => 
         </fieldset>
         <Field label="First name"><input value={f.first_name} onChange={set('first_name')} required /></Field>
         <Field label="Last name"><input value={f.last_name} onChange={set('last_name')} required /></Field>
-        <Field label="Email"><input type="email" value={f.email} onChange={set('email')} /></Field>
+        <Field label="Email" hint="The member signs in with this address"><input type="email" value={f.email} onChange={set('email')} required /></Field>
         <Field label="Certification level"><select value={f.cert_level} onChange={set('cert_level')}>{CERT_LEVELS.map((r) => <option key={r}>{r}</option>)}</select></Field>
         <Field label="Certification expires"><input type="date" value={f.cert_expires} onChange={set('cert_expires')} /></Field>
         <Field label="CPR expires"><input type="date" value={f.cpr_expires} onChange={set('cpr_expires')} /></Field>
         <Field label="HIPAA training completed"><input type="date" value={f.hipaa_training_on} onChange={set('hipaa_training_on')} /></Field>
         <label className="check"><input type="checkbox" checked={f.active} onChange={set('active')} /> Active (can sign in)</label>
         <div className="actions wide">
-          {member && <button type="button" disabled={act.busy} onClick={() => reset(false)}>Reset password</button>}
-          {member?.totp_enabled && <button type="button" disabled={act.busy} onClick={() => reset(true)}>Reset password + two-step</button>}
+          {member && <button type="button" disabled={act.busy} onClick={() => reset(false)}>Sign out everywhere</button>}
+          {member?.totp_enabled && <button type="button" disabled={act.busy} onClick={() => reset(true)}>Sign out + reset two-step</button>}
           <button type="button" className="ghost" onClick={onClose}>Cancel</button>
           <button className="primary" disabled={act.busy}>{member ? 'Save' : 'Add member'}</button>
         </div>
@@ -77,7 +64,7 @@ function MemberForm({ member, onClose, onTemp }: { member?: any; onClose: () => 
 
 function Members() {
   const { data, error } = useQ(api.members.list);
-  const [edit, setEdit] = useState<any>(), [temp, setTemp] = useState<{ unit: string; pw: string }>();
+  const [edit, setEdit] = useState<any>();
   if (!data) return error ? <Err msg={error} /> : <Loading />;
   const exp = (d?: string) => <span className={d && d < today() ? 'errtext' : ''}>{fmtDate(d)}</span>;
   return (
@@ -91,15 +78,14 @@ function Members() {
               <tr key={m.id} className={m.active ? '' : 'inactive'}>
                 <td><b>{m.unit_number}</b></td><td>{m.first_name} {m.last_name}</td><td>{m.roles.map((r: Role) => ROLE_INFO[r][0]).join(', ')}</td><td>{m.cert_level}</td>
                 <td>{exp(m.cert_expires)}</td><td>{exp(m.cpr_expires)}</td><td>{m.phone || '—'}</td>
-                <td>{!m.active ? 'Inactive' : [m.must_change_password && 'Temp password', m.totp_enabled ? 'Two-step on' : 'No two-step'].filter(Boolean).join(' · ')}</td>
+                <td>{!m.active ? 'Inactive' : [!m.last_login_at && 'Never signed in', m.totp_enabled ? 'Two-step on' : 'No two-step'].filter(Boolean).join(' · ')}</td>
                 <td><button className="small" onClick={() => setEdit(m)}>Edit</button></td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      {edit && <MemberForm member={edit.id ? edit : undefined} onClose={() => setEdit(undefined)} onTemp={(unit, pw) => setTemp({ unit, pw })} />}
-      {temp && <TempPassword unit={temp.unit} password={temp.pw} onClose={() => setTemp(undefined)} />}
+      {edit && <MemberForm member={edit.id ? edit : undefined} onClose={() => setEdit(undefined)} />}
     </>
   );
 }

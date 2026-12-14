@@ -20,7 +20,7 @@ Runs on **Vercel** (web client) and **Convex** (backend, database, live updates,
 | **Statistics** | Volume by day/hour/weekday/nature/zone/priority, response-time medians and 90th percentiles, deadline alarms, ALS requests, dispositions, hospitals, per-member activity (by month), CSV export. |
 | **Compliance** | Calls with no report, reports awaiting review, stale drafts, expiring certifications. |
 | **Privacy & security office** | Workforce status (training, signed agreement, two-step), access review, emergency-access review queue, disclosure accounting, incident log, audit log. See [docs/HIPAA.md](docs/HIPAA.md). |
-| **Administration** | Members and roles, vehicles, hospitals, password resets. |
+| **Administration** | Members and roles, vehicles, hospitals, sign-out-everywhere and two-step resets. |
 
 ### Roles (a person can hold several)
 
@@ -37,7 +37,7 @@ Runs on **Vercel** (web client) and **Convex** (backend, database, live updates,
 ## Security design
 
 - **Patient data is encrypted before it is stored** (AES-256-GCM, bound to its record): call address/callback/notes, every PCR, review notes, addenda, messages, disclosures, incidents. Statistics run on de-identified counters only.
-- **Sign-in**: PBKDF2 password hashes, 12-character minimum, lockout after 5 failures, two-step verification (mandatory for admin, supervisor and privacy roles), temporary passwords that must be changed, and a confidentiality agreement signed before first use.
+- **Sign-in**: [Clerk](https://clerk.com) proves who the person is (password or Google, verified email, its own lockout). The server then checks that the verified email belongs to an active member and opens the app's own session. Two-step verification (authenticator app) is the app's own and is mandatory for admin, supervisor and privacy roles; five wrong codes lock that member for 15 minutes. A confidentiality agreement is signed before first use. Anyone can create a Clerk account, but only emails an administrator has put on the roster get in.
 - **Sessions**: random tokens stored only as hashes, 30-minute idle timeout, 12-hour maximum, ended instantly on sign-out, reset, deactivation or role change.
 - **Least access**, enforced on the server by one guard that every function must call (the build fails otherwise). Closed-call details and PCRs are visible only to the crew on that call and reviewers.
 - **Every view of a patient record is audited by construction**: data is released only after an "open record" step that writes the audit entry. The audit log is sealed with chained hashes so tampering is detected.
@@ -61,14 +61,15 @@ You need a Convex account and a Vercel account. **Sign a BAA with each before re
    ```
    **Save a copy of `DATA_KEYS` in a password manager.** If it is lost, the patient data cannot be recovered.
 3. **Add two repository secrets** on GitHub (Settings → Secrets and variables → Actions): `VERCEL_TOKEN` (Vercel → Account Settings → Tokens) and `CONVEX_DEPLOY_KEY` (Convex dashboard → production deployment → Settings → Deploy keys). Every push to `main` then runs `.github/workflows/deploy.yml`: type check and tests first, then the backend, then the client. The Vercel project `hatzolah-operating` is created on the first run. Nothing deploys if a test fails or the encryption key is missing.
-4. **Create the first administrator:** `npx convex run --prod seed:admin` prints a one-time password.
-5. Sign in, choose a password, set up two-step verification, add members under Admin.
+4. **Connect Clerk.** Create a Clerk application, add a JWT template named `convex` with claims `aud: "convex"`, `email: {{user.primary_email_address}}`, `email_verified: {{user.email_verified}}`, `last_sign_in_at: {{user.last_sign_in_at}}`, then `npx convex env set --prod CLERK_JWT_ISSUER_DOMAIN <Clerk Frontend API URL>`, put the publishable key in `.env.production`, and allow the Clerk domain in the Content-Security-Policy in `vercel.json`.
+5. **Create the first administrator:** `npx convex run --prod seed:admin '{"email":"you@example.org"}'`.
+6. Sign in on the site with that email, sign the agreement, set up two-step verification, add members (each with their email) under Admin.
 
 **Phone alerts**: each member turns them on under Account on their own phone. On iPhone the app must first be added to the Home Screen (Share → Add to Home Screen); Android works straight from Chrome. Test every phone at go-live.
 
 **Go-live checklist**
 
-1. BAAs signed with Convex and Vercel.
+1. BAAs signed with Convex and Vercel; Clerk moved to a production instance (needs a domain you own) and its terms checked by the privacy officer (it holds member emails and sign-in records, not patient data).
 2. `DATA_KEYS` backed up separately; Convex backups switched on.
 3. Convex dashboard access limited to named officers with two-factor sign-in.
 4. Privacy officer appointed and given the Privacy role; [docs/HIPAA.md](docs/HIPAA.md) worked through.
@@ -80,7 +81,7 @@ You need a Convex account and a Vercel account. **Sign a BAA with each before re
 npm install
 npx convex dev            # local or cloud dev backend; writes .env.local
 npx convex env set DATA_KEYS "k1:<base64 of 32 random bytes>"
-npx convex run seed:admin # first admin;  `npx convex run seed:demo` adds fictional data (never on production)
+npx convex run seed:admin '{"email":"you@example.org"}' # first admin;  `npx convex run seed:demo` adds fictional data (never on production)
 npm run dev               # web client on :5173
 npm test                  # state machines, access-guard coverage, whole-backend tests
 npm run typecheck

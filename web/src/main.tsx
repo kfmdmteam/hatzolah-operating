@@ -1,10 +1,12 @@
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ConvexProvider } from 'convex/react';
+import { ClerkProvider, SignIn, useAuth as useClerkAuth, useClerk } from '@clerk/react';
+import { useConvexAuth } from 'convex/react';
+import { ConvexProviderWithClerk } from 'convex/react-clerk';
 import { BrowserRouter, NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { api, convex, login, mut, setToken, useConnection, useQ, useToken } from './api.ts';
 import { POLICY_TEXT } from '../../shared.ts';
-import { Account, PasswordForm, TwoStep } from './pages/Account.tsx';
+import { Account, TwoStep } from './pages/Account.tsx';
 import { Fleet } from './pages/Fleet.tsx';
 import { Privacy } from './pages/Privacy.tsx';
 import { Training } from './pages/Training.tsx';
@@ -33,36 +35,49 @@ function PolicyGate({ onDone }: { onDone: () => unknown }) {
   );
 }
 
+// Clerk proves who the person is; the server then checks the roster (and the authenticator code, where two-step is on)
+// and opens the app's own session. `ending` is set while a session is being closed so it is never silently reopened.
+const ending = { now: false };
 function Login({ onDone, notice }: { onDone: (s: { token: string; lastLogin: number | null }) => void; notice: string }) {
-  const [unit, setUnit] = useState(''), [password, setPassword] = useState(''), [totp, setTotp] = useState('');
-  const [needTotp, setNeedTotp] = useState(false);
+  const clerk = useClerk();
+  const convexAuth = useConvexAuth(), { isSignedIn } = useClerkAuth();
+  // Both must agree: Convex can hold a still-valid token for a moment after Clerk has signed out.
+  const isAuthenticated = convexAuth.isAuthenticated && !!isSignedIn, isLoading = convexAuth.isLoading;
+  const [totp, setTotp] = useState(''), [needTotp, setNeedTotp] = useState(false);
   const act = useAction();
-  const submit = (e: React.FormEvent) => {
-    e.preventDefault();
-    act.run(async () => {
-      try {
-        onDone(await login({ unit, password, totp: needTotp ? totp : undefined }));
-      } catch (err: any) {
-        if (err.code === 'totp_required') { setNeedTotp(true); return; }
-        throw err;
-      }
-    });
-  };
+  const exchange = (code?: string) => act.run(async () => {
+    try {
+      onDone(await login(code));
+    } catch (err: any) {
+      if (err.code === 'totp_required') { setNeedTotp(true); return; }
+      if (err.code === 'unauthenticated') { await clerk.signOut(); return; }
+      throw err;
+    }
+  });
+  useEffect(() => { if (isAuthenticated && !ending.now) exchange(); }, [isAuthenticated]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!isAuthenticated)
+    return (
+      <main className="login">
+        <div className="stack">
+          {notice && <div className="alert">{notice}</div>}
+          {isLoading ? <div className="muted pad">Loading…</div> : <SignIn routing="hash" />}
+          <p className="muted small">Authorized members only. Access to patient information is logged.</p>
+        </div>
+      </main>
+    );
   return (
     <main className="login">
-      <form className="card" onSubmit={submit}>
+      <form className="card" onSubmit={(e) => { e.preventDefault(); exchange(needTotp ? totp : undefined); }}>
         <h1><span className="star" aria-hidden>✚</span> EMS sign in</h1>
-        {notice && !act.error && <div className="alert">{notice}</div>}
         <Err msg={act.error} />
-        <Field label="Unit number"><input value={unit} onChange={(e) => setUnit(e.target.value)} autoFocus autoCapitalize="characters" autoComplete="username" required /></Field>
-        <Field label="Password"><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required /></Field>
         {needTotp && (
           <Field label="Authenticator code" hint="6-digit code from your authenticator app">
             <input value={totp} onChange={(e) => setTotp(e.target.value)} inputMode="numeric" autoComplete="one-time-code" autoFocus required />
           </Field>
         )}
-        <button className="primary big" disabled={act.busy}>{act.busy ? 'Signing in…' : 'Sign in'}</button>
-        <p className="muted small">Authorized members only. Access to patient information is logged.</p>
+        {(needTotp || act.error) && <button className="primary big" disabled={act.busy}>{needTotp ? 'Continue' : 'Try again'}</button>}
+        {!needTotp && !act.error && <p className="muted">Signing in…</p>}
+        <button type="button" className="ghost" onClick={() => clerk.signOut()}>Use a different account</button>
       </form>
     </main>
   );
@@ -81,6 +96,9 @@ function LinkBanner() {
 
 function App() {
   const token = useToken();
+  const clerk = useClerk();
+  // Ending the app session always ends the Clerk sign-in too; otherwise a timed-out screen would sign itself back in.
+  const endSession = async () => { ending.now = true; try { await clerk.signOut(); } catch { /* offline: the server session is already gone */ } setToken(''); ending.now = false; };
   const [notice, setNotice] = useState('');
   const [lastLogin, setLastLogin] = useState<number | null | undefined>();
   const who = useQ(api.auth.me, token ? {} : 'skip');
@@ -89,7 +107,7 @@ function App() {
   useEffect(() => {
     const on = (e: Event) => {
       if ((e as CustomEvent).detail !== 'unauthenticated') return; // gates are handled by the live "me" query
-      if (token) { setNotice('You were signed out. Please sign in again.'); setToken(''); }
+      if (token) { setNotice('You were signed out. Please sign in again.'); void endSession(); }
     };
     window.addEventListener('ems:auth', on);
     return () => window.removeEventListener('ems:auth', on);
@@ -111,20 +129,14 @@ function App() {
   if (!session) return <><LinkBanner /><div className="muted pad">{who.error || 'Loading…'}</div></>;
   const { me, org } = session;
   const reload = async () => {};
-  const signOut = () => mut(api.auth.logout).catch(() => {}).finally(() => setToken(''));
+  const signOut = () => mut(api.auth.logout).catch(() => {}).finally(endSession);
 
   if (me.gate)
     return (
       <main className="login">
         <LinkBanner />
         <div className={me.gate === 'policy_ack' ? 'card widecard' : 'card'}>
-          {me.gate === 'password_change' ? (
-            <>
-              <h1>Choose a new password</h1>
-              <p className="muted">You signed in with a temporary password. Set your own before continuing.</p>
-              <PasswordForm onDone={reload} />
-            </>
-          ) : me.gate === 'policy_ack' ? (
+          {me.gate === 'policy_ack' ? (
             <>
               <h1>Confidentiality agreement</h1>
               <p className="muted">Everyone with access to {org}'s system agrees to the following.</p>
@@ -189,4 +201,8 @@ function App() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(<StrictMode><ConvexProvider client={convex}><BrowserRouter><App /></BrowserRouter></ConvexProvider></StrictMode>);
+createRoot(document.getElementById('root')!).render(<StrictMode>
+    <ClerkProvider publishableKey={import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string} afterSignOutUrl="/">
+      <ConvexProviderWithClerk client={convex} useAuth={useClerkAuth}><BrowserRouter><App /></BrowserRouter></ConvexProviderWithClerk>
+    </ClerkProvider>
+  </StrictMode>);

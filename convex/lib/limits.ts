@@ -41,8 +41,6 @@ export const VIEW_GRANT = 15 * MIN;          // an audited "open record" stays v
 export const EMERGENCY_ACCESS = 60 * MIN;
 export const LOGIN_MAX_FAILS = 5;
 export const LOGIN_LOCK = 15 * MIN;
-export const PASSWORD_MIN = 12;
-export const PBKDF2_ITERATIONS = 600_000;
 
 // ---- Statistics histograms (fixed-size, so percentiles cost the same on day 1 and year 10)
 export const HIST_RESPONSE = { bucket: 15 * SEC, buckets: 121 }; // 0..30 min in 15 s steps, last bucket = overflow

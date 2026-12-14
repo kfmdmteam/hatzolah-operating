@@ -14,9 +14,10 @@ export default defineSchema({
     roles: v.array(roleV), cert_level: v.string(), cert_expires: v.optional(v.string()), cpr_expires: v.optional(v.string()),
     hipaa_training_on: v.optional(v.string()), active: v.boolean(), on_duty: v.boolean(), duty_updated_at: ts,
     alerts: v.union(v.literal('all'), v.literal('on_duty'), v.literal('off')),
-    password_hash: v.string(), must_change_password: v.boolean(), totp_secret_enc: v.optional(v.string()), totp_enabled: v.boolean(),
+    password_hash: v.optional(v.string()), must_change_password: v.optional(v.boolean()), // unused since sign-in moved to Clerk; kept so rows written before then still validate
+    totp_secret_enc: v.optional(v.string()), totp_enabled: v.boolean(),
     totp_last_step: v.number(), policy_ack_version: v.number(), policy_ack_at: ts, last_login_at: ts,
-  }).index("by_unit_key", ["unit_key"]),
+  }).index("by_unit_key", ["unit_key"]).index("by_email", ["email"]),
 
   sessions: defineTable({
     token_hash: v.string(), member_id: v.id("members"), created_at: v.number(), last_seen: v.number(), expires_at: v.number(), user_agent: v.string(),

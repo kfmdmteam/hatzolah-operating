@@ -1,8 +1,8 @@
 // Whole-backend tests: real Convex functions, schema, scheduler and encryption, run in-memory by convex-test.
 import { convexTest } from "convex-test";
-import { beforeAll, describe, expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api";
-import { hashPassword, randomBytes, totpAt } from "../convex/lib/crypto";
+import { randomBytes, totpAt } from "../convex/lib/crypto";
 import { DEADLINE, DESK_TIMEOUT, SESSION_IDLE, UNIT_SILENT_AFTER } from "../convex/lib/limits";
 import schema from "../convex/schema";
 
@@ -10,9 +10,7 @@ const modules = import.meta.glob("../convex/**/*.ts");
 vi.mock("web-push", () => ({ setVapidDetails: () => {}, sendNotification: async () => ({}) })); // no network in tests
 process.env.DATA_KEYS = `t1:${btoa(String.fromCharCode(...randomBytes(32)))}`;
 process.env.REQUIRE_2FA_ROLES = '';
-const PW = 'correct horse battery';
-let HASH = '';
-beforeAll(async () => { HASH = await hashPassword(PW); });
+const mail = (unit: string) => `${unit.toLowerCase()}@test.invalid`;
 
 type T = ReturnType<typeof convexTest>;
 const code = async (p: Promise<unknown>) => { try { await p; return 'ok'; } catch (e: any) { return e?.data?.code ?? `threw: ${e.message}`; } };
@@ -24,13 +22,15 @@ async function world() {
     for (const [unit, roles] of [['A1', ['admin']], ['D1', ['dispatcher']], ['S1', ['supervisor']], ['H1', ['member']], ['H2', ['member']], ['H3', ['member']],
       ['B1', ['board']], ['V1', ['service']], ['P1', ['privacy']], ['BH1', ['board', 'member']]] as [string, any][])
       ids[unit] = await ctx.db.insert("members", {
-        unit_number: unit, unit_key: unit, first_name: unit, last_name: 'Test', phone: '', email: '', roles, cert_level: 'EMT', active: true, on_duty: false, alerts: 'all',
-        password_hash: HASH, must_change_password: false, totp_enabled: false, totp_last_step: 0, policy_ack_version: 1,
+        unit_number: unit, unit_key: unit, first_name: unit, last_name: 'Test', phone: '', email: mail(unit), roles, cert_level: 'EMT', active: true, on_duty: false, alerts: 'all',
+        totp_enabled: false, totp_last_step: 0, policy_ack_version: 1,
       });
     ids.hospital = await ctx.db.insert("hospitals", { name: 'Test General', code: '', active: true });
   });
   const tokens: Record<string, string> = {};
-  const login = async (unit: string, password = PW, totp?: string) => (await t.action(api.auth.login, { unit, password, totp })).token as string;
+  // Clerk is stood in for by a verified identity carrying the member's email.
+  const login = async (unit: string, totp?: string, identity: object = {}) =>
+    (await t.withIdentity({ email: mail(unit), emailVerified: true, ...identity }).action(api.auth.login, { totp })).token as string;
   for (const u of ['A1', 'D1', 'S1', 'H1', 'H2', 'H3', 'B1', 'V1', 'P1', 'BH1']) tokens[u] = await login(u);
   return { t, ids, tok: tokens, login };
 }
@@ -40,39 +40,49 @@ const newCall = (t: T, token: string, extra: object = {}) =>
 const dump = (t: T, table: any) => t.run(async (ctx) => JSON.stringify(await ctx.db.query(table).take(500)));
 
 describe("sign-in and sessions", () => {
-  test("unit is case-insensitive; wrong passwords lock the unit; unknown units behave identically", async () => {
-    const { t, login } = await world();
-    expect(typeof (await login('h3'))).toBe('string');
-    for (let i = 0; i < 5; i++) expect(await code(login('H3', 'wrong password!'))).toBe('invalid_credentials');
-    expect(await code(login('H3'))).toBe('locked');
-    for (let i = 0; i < 5; i++) expect(await code(login('NOPE', 'x'))).toBe('invalid_credentials');
-    expect(await code(login('NOPE', 'x'))).toBe('locked'); // same lockout whether or not the unit exists
+  test("only a verified Clerk identity whose email is on the roster gets a session", async () => {
+    const { t, ids, login } = await world();
+    expect(await code(t.action(api.auth.login, {}))).toBe('unauthenticated');                       // no Clerk sign-in at all
+    expect(await code(login('H3', undefined, { emailVerified: false }))).toBe('email_unverified');
+    expect(await code(login('NOPE'))).toBe('not_on_roster');
+    expect(typeof (await login('H3', undefined, { email: 'H3@Test.Invalid' }))).toBe('string');      // email is case-insensitive
+    expect(await code(login('H3', undefined, { last_sign_in_at: Date.now() - 13 * 3600_000 }))).toBe('unauthenticated'); // stale Clerk sign-in
+    await t.run((ctx) => ctx.db.patch(ids.H3, { active: false }));
+    expect(await code(login('H3'))).toBe('not_on_roster');
     expect(await code(t.query(api.calls.board, { token: 'not-a-token' }))).toBe('unauthenticated');
   });
 
-  test("temporary password -> must change -> must sign agreement -> in", async () => {
+  test("new member -> must sign agreement -> in; admin reset signs out everywhere; emails are unique", async () => {
     const { t, ids, tok, login } = await world();
-    const { temp_password } = await t.action(api.members.resetPassword, { token: tok.A1, id: ids.H3 });
+    await t.mutation(api.members.resetAccess, { token: tok.A1, id: ids.H3 });
     expect(await code(t.query(api.calls.board, { token: tok.H3 }))).toBe('unauthenticated'); // old sessions died with the reset
     await t.run((ctx) => ctx.db.patch(ids.H3, { policy_ack_version: 0 }));
-    const token = await login('H3', temp_password);
-    expect(await code(t.query(api.calls.board, { token }))).toBe('password_change_required');
-    expect(await code(t.action(api.auth.changePassword, { token, current: temp_password, next: 'short' }))).toBe('bad_request');
-    await t.action(api.auth.changePassword, { token, current: temp_password, next: 'a much longer passphrase' });
+    const token = await login('H3');
     expect(await code(t.query(api.calls.board, { token }))).toBe('policy_ack_required');
     await t.mutation(api.auth.policyAck, { token, name: 'H3 Test' });
     expect(await code(t.query(api.calls.board, { token }))).toBe('ok');
+    const fresh = { unit_number: 'N1', first_name: 'New', last_name: 'Member', roles: ['member' as const], cert_level: 'EMT' };
+    expect(await code(t.mutation(api.members.create, { token: tok.A1, ...fresh }))).toBe('bad_request');                    // no email, no sign-in
+    expect(await code(t.mutation(api.members.create, { token: tok.A1, ...fresh, email: 'H1@test.invalid' }))).toBe('bad_request'); // taken
+    await t.mutation(api.members.create, { token: tok.A1, ...fresh, email: 'N1@test.invalid' });
+    expect(typeof (await login('N1'))).toBe('string');
   });
 
   test("two-step verification: enrol, required at sign-in, codes cannot be replayed", async () => {
-    const { t, tok, login } = await world();
+    const { t, ids, tok, login } = await world();
     const { secret } = await t.action(api.auth.totpSetup, { token: tok.H1 });
     const step = Math.floor(Date.now() / 30_000);
     expect(await code(t.mutation(api.auth.totpEnable, { token: tok.H1, code: '000000' }))).toBe('invalid_totp');
     await t.mutation(api.auth.totpEnable, { token: tok.H1, code: await totpAt(secret, step) });
     expect(await code(login('H1'))).toBe('totp_required');
-    expect(await code(login('H1', PW, await totpAt(secret, step)))).toBe('invalid_totp');
-    expect(typeof (await login('H1', PW, await totpAt(secret, step + 1)))).toBe('string');
+    expect(await code(login('H1', await totpAt(secret, step)))).toBe('invalid_totp');
+    expect(typeof (await login('H1', await totpAt(secret, step + 1)))).toBe('string');
+    for (let i = 0; i < 5; i++) expect(await code(login('H1', '000000'))).toBe('invalid_totp');
+    expect(await code(login('H1', await totpAt(secret, step + 2)))).toBe('locked'); // wrong codes lock the member's sign-in
+    expect(await code(t.mutation(api.auth.totpDisable, { token: tok.H1, code: '000000' }))).toBe('invalid_totp');
+    await t.run((ctx) => ctx.db.patch(ids.H1, { totp_last_step: 0 })); // let the current code count as fresh
+    await t.mutation(api.auth.totpDisable, { token: tok.H1, code: await totpAt(secret, step) });
+    expect((await t.query(api.auth.me, { token: tok.H1 })).me.totp_enabled).toBe(false);
     expect(await dump(t, "members")).not.toContain(secret);
   });
 
@@ -89,9 +99,9 @@ describe("sign-in and sessions", () => {
   test("idle sessions expire; deactivation and role changes end sessions at once", async () => {
     const { t, ids, tok } = await world();
     const base = { first_name: 'H2', last_name: 'Test', cert_level: 'EMT', unit_number: 'H2' };
-    await t.mutation(api.members.update, { token: tok.A1, id: ids.H2, ...base, roles: ['member', 'dispatcher'] });
+    await t.mutation(api.members.update, { token: tok.A1, id: ids.H2, ...base, email: mail('H2'), roles: ['member', 'dispatcher'] });
     expect(await code(t.query(api.calls.board, { token: tok.H2 }))).toBe('unauthenticated');
-    expect(await code(t.mutation(api.members.update, { token: tok.A1, id: ids.A1, ...base, unit_number: 'A1', roles: ['member'] }))).toBe('bad_request'); // last admin
+    expect(await code(t.mutation(api.members.update, { token: tok.A1, id: ids.A1, ...base, email: mail('A1'), unit_number: 'A1', roles: ['member'] }))).toBe('bad_request'); // last admin
     vi.useFakeTimers();
     try {
       vi.advanceTimersByTime(SESSION_IDLE + 1000);

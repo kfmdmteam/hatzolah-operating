@@ -15,7 +15,7 @@ right-hand column is the part only you can do. Have counsel or a compliance cons
 | Encryption at rest | Call details, PCRs, notes, messages, disclosures and incident details are encrypted with AES-256-GCM, bound to their record, before they are stored. Anyone browsing the database (dashboard, export, backup) sees only ciphertext. Key rotation: `npx convex run maintenance:rotateKeys`. |
 | Audit controls | Every sign-in (and failure), every change, print, export and emergency access. Patient records cannot be read without first passing through an "open record" step that writes the audit entry, so every view is logged by construction. No function edits or deletes audit entries, and the log is sealed with a chained SHA-256 every 10 minutes: Privacy → Audit log shows whether the seals still verify. |
 | Integrity | Approved PCRs are terminal in the report state machine: no function can edit, resubmit, re-review or delete one (tested). Corrections are append-only addenda. Encrypted fields are authenticated and bound to their record. |
-| Person authentication | Password hashing (PBKDF2-SHA256, 600,000 rounds), lockout after 5 failures, authenticator-app two-step verification — mandatory for admin, supervisor and privacy roles. |
+| Person authentication | Clerk verifies the password (or Google sign-in) and the email address and applies its own lockout; the server admits only verified emails on the roster. Authenticator-app two-step verification is the app's own, mandatory for admin, supervisor and privacy roles. Clerk holds member emails and sign-in records only; no patient data passes through it. |
 | Transmission security | HTTPS/WSS only (certificates are issued and renewed automatically by Vercel and Convex), HSTS, strict Content-Security-Policy. Phone alerts are end-to-end encrypted to the device. |
 
 ## Administrative safeguards (§164.308) — supported by the software
@@ -48,12 +48,12 @@ right-hand column is the part only you can do. Have counsel or a compliance cons
 | **Database-level locks are gone** | The Postgres version enforced "approved reports and the audit log cannot be changed" with database triggers. Convex has none, so this is enforced by the application (no function exists to do it, and tests prove it) plus audit seals that detect tampering. A person with Convex dashboard write access could still edit a stored record directly. | Give Convex dashboard access to as few people as possible (ideally two named officers), with two-factor sign-in on their Convex accounts. Check the seal status regularly. |
 | **Encryption key is held by the same provider as the data** | `DATA_KEYS` is a Convex environment variable. It keeps patient data unreadable in the dashboard, exports and backups, but it does not protect against someone with full administrative access to the deployment. | Same as above: tightly limit deployment access. |
 | **Session token is kept in the browser** | Convex has no cookie-based sessions, so the session token is in the browser's local storage rather than an HttpOnly cookie. A strict Content-Security-Policy (no third-party or inline scripts) is the defence. Tokens are random, stored only as hashes, expire on the server, and are revoked instantly on sign-out, timeout, reset or role change. | Do not add third-party scripts (analytics, chat widgets) to this app. |
-| **Sign-in throttling is per unit number only** | There is no per-network rate limit. Five wrong passwords lock that unit for 15 minutes, identically for units that do not exist. | Mandatory two-step verification for privileged roles covers the residual risk. |
+| **Sign-in depends on Clerk** | Password guessing limits are Clerk's. A Clerk outage blocks new sign-ins; people already signed in keep working, because sessions are the app's own. Wrong authenticator codes lock the member for 15 minutes. | Keep the radio and paper procedure for outages. |
 
 ## Known limits — decide how to handle these
 
 - **Phone alerts show the address on the lock screen.** That is the point of an alert, and it is encrypted in transit, but
   anyone who can see the phone can read it. Require a phone passcode in your policy; members can set alerts to "only while available".
-- **Lost phone:** the member (Account → sign out other devices) or an admin (reset password) ends its session immediately.
+- **Lost phone:** the member (Account → sign out other devices) or an admin (Admin → Sign out everywhere) ends its session immediately.
 - **Typed signatures**, not drawn ones. Check whether your state or billing arrangements require more.
 - **Dispatch channel** messages are encrypted and limited to members and dispatch, but they are a chat, not the medical record — keep patient details in the PCR.

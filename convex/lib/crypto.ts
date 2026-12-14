@@ -1,5 +1,4 @@
 // Web Crypto only, so the same code runs in Convex queries, mutations and actions.
-import { PBKDF2_ITERATIONS } from "./limits";
 
 type Bytes = Uint8Array<ArrayBuffer>;
 const enc = new TextEncoder(), dec = new TextDecoder();
@@ -48,28 +47,6 @@ function constantTimeEqual(a: Uint8Array, b: Uint8Array) {
   let d = 0;
   for (let i = 0; i < a.length; i++) d |= a[i] ^ b[i];
   return d === 0;
-}
-
-// ---- Passwords: PBKDF2-HMAC-SHA256. Slow on purpose - call from actions only, never from queries or mutations.
-async function pbkdf2(pw: string, salt: Bytes, iterations: number) {
-  const k = await crypto.subtle.importKey('raw', enc.encode(pw.normalize('NFKC')), 'PBKDF2', false, ['deriveBits']);
-  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations }, k, 256));
-}
-export async function hashPassword(pw: string): Promise<string> {
-  const salt = randomBytes(16);
-  return `pbkdf2$${PBKDF2_ITERATIONS}$${b64u(salt)}$${b64u(await pbkdf2(pw, salt, PBKDF2_ITERATIONS))}`;
-}
-export async function verifyPassword(pw: string, stored: string): Promise<boolean> {
-  const [alg, iter, salt, hash] = stored.split('$');
-  if (alg !== 'pbkdf2') return false;
-  return constantTimeEqual(await pbkdf2(pw, unb64(salt), Number(iter)), unb64(hash));
-}
-
-export function tempPassword(): string {
-  const abc = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 54 unambiguous characters
-  const out: string[] = [];
-  while (out.length < 16) for (const b of randomBytes(24)) if (b < 216 && out.length < 16) out.push(abc[b % 54]); // 216 = 4*54: no modulo bias
-  return out.join('').replace(/(.{4})(?=.)/g, '$1-');
 }
 
 // ---- TOTP (RFC 6238: HMAC-SHA1, 6 digits, 30 s)

@@ -8,10 +8,10 @@ import { POLICY_VERSION, type Role } from "../../shared";
 import { sha256Hex } from "./crypto";
 import { EMERGENCY_ACCESS, SESSION_IDLE, VIEW_GRANT } from "./limits";
 
-export type Gate = 'password_change' | 'policy_ack' | 'totp_setup' | null;
+export type Gate = 'policy_ack' | 'totp_setup' | null;
 export type Me = {
   id: Id<"members">; unit_number: string; first_name: string; last_name: string; roles: Role[]; cert_level: string;
-  must_change_password: boolean; totp_enabled: boolean; on_duty: boolean; gate: Gate;
+  totp_enabled: boolean; on_duty: boolean; gate: Gate;
 };
 export type Guarded = { me: Me; session: Doc<"sessions"> };
 
@@ -29,16 +29,15 @@ export const seesCalls = (me: Me) => has(me, 'admin', 'supervisor', 'dispatcher'
 
 const require2fa = () => (process.env.REQUIRE_2FA_ROLES ?? 'admin,supervisor,privacy').split(',').map((r) => r.trim()).filter(Boolean);
 export function toMe(m: Doc<"members">): Me {
-  const gate: Gate = m.must_change_password ? 'password_change'
-    : m.policy_ack_version < POLICY_VERSION ? 'policy_ack'
+  const gate: Gate = m.policy_ack_version < POLICY_VERSION ? 'policy_ack'
     : !m.totp_enabled && m.roles.some((r) => require2fa().includes(r)) ? 'totp_setup' : null;
   return {
     id: m._id, unit_number: m.unit_number, first_name: m.first_name, last_name: m.last_name, roles: m.roles, cert_level: m.cert_level,
-    must_change_password: m.must_change_password, totp_enabled: m.totp_enabled, on_duty: m.on_duty, gate,
+    totp_enabled: m.totp_enabled, on_duty: m.on_duty, gate,
   };
 }
 const GATE_MSG = {
-  password_change: 'Password change required', policy_ack: 'Confidentiality agreement must be accepted',
+  policy_ack: 'Confidentiality agreement must be accepted',
   totp_setup: 'Your role requires two-step verification - set it up to continue',
 };
 

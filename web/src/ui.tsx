@@ -3,8 +3,8 @@ import { STATUS_LABEL, type Role } from '../../shared.ts';
 import { api, mut } from './api.ts';
 
 export type Me = {
-  id: string; unit_number: string; first_name: string; last_name: string; roles: Role[]; gate: null | 'password_change' | 'policy_ack' | 'totp_setup';
-  cert_level: string; must_change_password: boolean; totp_enabled: boolean; on_duty: boolean;
+  id: string; unit_number: string; first_name: string; last_name: string; roles: Role[]; gate: null | 'policy_ack' | 'totp_setup';
+  cert_level: string; totp_enabled: boolean; on_duty: boolean;
 };
 export const AuthCtx = createContext<{ me: Me; org: string; reload: () => Promise<void> }>(null as any);
 export const useAuth = () => useContext(AuthCtx);

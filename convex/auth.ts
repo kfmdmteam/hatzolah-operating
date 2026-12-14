@@ -4,12 +4,10 @@ import type { Id } from "./_generated/dataModel";
 import { action, internalMutation, internalQuery, mutation, query, type MutationCtx } from "./_generated/server";
 import { POLICY_VERSION } from "../shared";
 import { audit, bad, fail, guard, guardAction, orgName, toMe } from "./lib/access";
-import { decrypt, encrypt, hashPassword, newTotpSecret, randomToken, sha256Hex, verifyPassword, verifyTotp } from "./lib/crypto";
-import { LOGIN_LOCK, LOGIN_MAX_FAILS, MIN, PASSWORD_MIN, SESSION_IDLE, SESSION_MAX, SESSION_TOUCH } from "./lib/limits";
+import { decrypt, encrypt, newTotpSecret, randomToken, sha256Hex, verifyTotp } from "./lib/crypto";
+import { LOGIN_LOCK, LOGIN_MAX_FAILS, MIN, SESSION_IDLE, SESSION_MAX, SESSION_TOUCH } from "./lib/limits";
 import { roleV } from "./schema";
 
-const DUMMY_HASH = 'pbkdf2$600000$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'; // equalises timing for unknown units
-const unitKey = (unit: string) => unit.trim().toUpperCase();
 
 export async function revokeSessions(ctx: MutationCtx, member_id: Id<"members">, except?: Id<"sessions">) {
   let n = 0;
@@ -24,18 +22,20 @@ export const resolve = internalQuery({
 });
 
 export const loginRecord = internalQuery({
-  args: { unit_key: v.string() },
-  handler: async (ctx, { unit_key }) => {
-    const t = await ctx.db.query("login_throttle").withIndex("by_unit_key", (q) => q.eq("unit_key", unit_key)).unique();
-    const m = await ctx.db.query("members").withIndex("by_unit_key", (q) => q.eq("unit_key", unit_key)).unique();
+  args: { email: v.string() },
+  handler: async (ctx, { email }) => {
+    // Exactly one active member may hold an email (members.ts enforces it); anything else is treated as "not on the roster".
+    const rows = await ctx.db.query("members").withIndex("by_email", (q) => q.eq("email", email)).take(2);
+    const m = rows.length === 1 && rows[0].active ? rows[0] : null;
+    const t = m && await ctx.db.query("login_throttle").withIndex("by_unit_key", (q) => q.eq("unit_key", m.unit_key)).unique();
     return {
       locked: !!t && t.locked_until > Date.now(),
-      member: m && m.active ? { id: m._id, password_hash: m.password_hash, totp_enabled: m.totp_enabled, totp_secret_enc: m.totp_secret_enc, totp_last_step: m.totp_last_step } : null,
+      member: m ? { id: m._id, unit_key: m.unit_key, totp_enabled: m.totp_enabled, totp_secret_enc: m.totp_secret_enc, totp_last_step: m.totp_last_step } : null,
     };
   },
 });
 
-// Failures are counted per unit number whether or not the unit exists, so the lockout reveals nothing.
+// Wrong authenticator codes are counted per member and lock that member's sign-in. (Password guessing is the sign-in service's job.)
 export const loginFail = internalMutation({
   args: { unit_key: v.string(), member_id: v.optional(v.id("members")), reason: v.string() },
   handler: async (ctx, a) => {
@@ -56,7 +56,7 @@ export const loginOk = internalMutation({
     const m = await ctx.db.get(a.member_id);
     const t = await ctx.db.query("login_throttle").withIndex("by_unit_key", (q) => q.eq("unit_key", a.unit_key)).unique();
     // Re-checked inside the transaction: a lock or deactivation that landed while the password was being verified still wins.
-    if (!m || !m.active || (t && t.locked_until > now)) fail('invalid_credentials', 'Incorrect unit number or password');
+    if (!m || !m.active || (t && t.locked_until > now)) fail('not_on_roster', 'This account cannot sign in. Ask an administrator.');
     if (a.totp_step && a.totp_step <= m!.totp_last_step) fail('invalid_totp', 'That code was already used - wait for the next one');
     if (t) await ctx.db.delete(t._id);
     const previous = m!.last_login_at ?? null;
@@ -67,32 +67,38 @@ export const loginOk = internalMutation({
   },
 });
 
-// PUBLIC (the only function reachable without a session).
+// PUBLIC (the only function reachable without a session). Clerk proves who the person is (password, email verification,
+// lockout); this function decides whether that person is on the roster and opens the app's own session. Everything
+// after this point - timeouts, instant revocation, record grants, audit - runs on that session, not on Clerk's.
 export const login = action({
-  args: { unit: v.string(), password: v.string(), totp: v.optional(v.string()), user_agent: v.optional(v.string()) },
+  args: { totp: v.optional(v.string()), user_agent: v.optional(v.string()) },
   handler: async (ctx, a): Promise<any> => {
-    if (!a.unit.trim() || a.unit.length > 20 || !a.password || a.password.length > 200) bad('Enter your unit number and password');
-    const unit_key = unitKey(a.unit);
-    const invalid = () => fail('invalid_credentials', 'Incorrect unit number or password');
-    const rec = await ctx.runQuery(internal.auth.loginRecord, { unit_key });
-    if (rec.locked) fail('locked', `Too many failed attempts. Try again in ${LOGIN_LOCK / MIN} minutes or ask an administrator to reset the account.`);
-    const ok = await verifyPassword(a.password, rec.member?.password_hash ?? DUMMY_HASH);
-    if (!rec.member || !ok) {
-      await ctx.runMutation(internal.auth.loginFail, { unit_key, member_id: rec.member?.id, reason: rec.member ? 'bad_password' : 'unknown_unit' });
-      invalid();
+    const who = await ctx.auth.getUserIdentity();
+    if (!who) fail('unauthenticated', 'Sign in first');
+    const email = (who!.email ?? '').trim().toLowerCase();
+    if (!email || who!.emailVerified !== true) fail('email_unverified', 'Verify your email address before signing in');
+    // A Clerk sign-in older than the longest session we allow cannot open a new session: sign in again.
+    // ponytail: enforced only when the "last_sign_in_at" claim is present in the Clerk "convex" JWT template.
+    const raw = Number(who!.last_sign_in_at) || 0, signedInAt = raw && raw < 1e12 ? raw * 1000 : raw; // Clerk sends seconds here
+    if (signedInAt && Date.now() - signedInAt > SESSION_MAX) fail('unauthenticated', 'Your sign-in is too old - please sign in again');
+    const rec = await ctx.runQuery(internal.auth.loginRecord, { email });
+    if (!rec.member) {
+      await ctx.runMutation(internal.auth.loginFail, { unit_key: `?${email}`.slice(0, 200), reason: 'not_on_roster' });
+      fail('not_on_roster', 'This email address is not on the roster. Ask an administrator to add it to your member record.');
     }
     const m = rec.member!;
+    if (rec.locked) fail('locked', `Too many failed attempts. Try again in ${LOGIN_LOCK / MIN} minutes or ask an administrator to reset the account.`);
     let totp_step = 0;
     if (m.totp_enabled) {
       if (!a.totp) fail('totp_required', 'Enter the 6-digit code from your authenticator app');
       totp_step = await verifyTotp(await decrypt(m.totp_secret_enc!, m.id), a.totp!, m.totp_last_step, Date.now());
       if (!totp_step) {
-        await ctx.runMutation(internal.auth.loginFail, { unit_key, member_id: m.id, reason: 'bad_totp' });
+        await ctx.runMutation(internal.auth.loginFail, { unit_key: m.unit_key, member_id: m.id, reason: 'bad_totp' });
         fail('invalid_totp', 'Incorrect authenticator code');
       }
     }
     const token = randomToken();
-    const out = await ctx.runMutation(internal.auth.loginOk, { member_id: m.id, unit_key, token_hash: await sha256Hex(token), user_agent: a.user_agent ?? '', totp_step });
+    const out = await ctx.runMutation(internal.auth.loginOk, { member_id: m.id, unit_key: m.unit_key, token_hash: await sha256Hex(token), user_agent: a.user_agent ?? '', totp_step });
     return { token, ...out, org: orgName(), idleMinutes: SESSION_IDLE / MIN };
   },
 });
@@ -138,34 +144,10 @@ export const policyAck = mutation({
   args: { token: v.string(), name: v.string() },
   handler: async (ctx, a) => {
     const g = await guard(ctx, a.token, { allowGated: true });
-    if (g.me.gate === 'password_change') bad('Change your password first');
     const name = a.name.trim();
     if (name.length < 3 || name.length > 120) bad('Type your full name to sign');
     await ctx.db.patch(g.me.id, { policy_ack_version: POLICY_VERSION, policy_ack_at: Date.now() });
     await audit(ctx, g.me, 'policy.acknowledged', 'member', g.me.id, { version: POLICY_VERSION, signed_as: name });
-    return null;
-  },
-});
-
-export const passwordHash = internalQuery({ args: { member_id: v.id("members") }, handler: async (ctx, a) => (await ctx.db.get(a.member_id))!.password_hash });
-export const setPassword = internalMutation({
-  args: { member_id: v.id("members"), hash: v.string(), keep_session: v.id("sessions") },
-  handler: async (ctx, a) => {
-    const m = (await ctx.db.get(a.member_id))!;
-    await ctx.db.patch(a.member_id, { password_hash: a.hash, must_change_password: false });
-    await revokeSessions(ctx, a.member_id, a.keep_session);
-    await audit(ctx, { id: m._id, unit_number: m.unit_number }, 'password.changed', 'member', m._id);
-  },
-});
-export const changePassword = action({
-  args: { token: v.string(), current: v.string(), next: v.string() },
-  handler: async (ctx, a) => {
-    const g = await guardAction(ctx, a.token, { allowGated: true });
-    if (a.next.length < PASSWORD_MIN || a.next.length > 200) bad(`Password must be at least ${PASSWORD_MIN} characters`);
-    if (!(await verifyPassword(a.current.slice(0, 200), await ctx.runQuery(internal.auth.passwordHash, { member_id: g.me.id })))) fail('invalid_credentials', 'Current password is incorrect');
-    if (a.next === a.current) bad('New password must be different from the current one');
-    if (g.me.unit_number.length >= 3 && a.next.toUpperCase().includes(g.me.unit_number.toUpperCase())) bad('Password must not contain your unit number');
-    await ctx.runMutation(internal.auth.setPassword, { member_id: g.me.id, hash: await hashPassword(a.next), keep_session: g.session._id });
     return null;
   },
 });
@@ -201,20 +183,17 @@ export const totpEnable = mutation({
     return null;
   },
 });
-export const clearTotp = internalMutation({
-  args: { member_id: v.id("members") },
+export const totpDisable = mutation({
+  args: { token: v.string(), code: v.string() },
   handler: async (ctx, a) => {
-    const m = (await ctx.db.get(a.member_id))!;
-    await ctx.db.patch(a.member_id, { totp_enabled: false, totp_secret_enc: undefined, totp_last_step: 0 });
-    await audit(ctx, { id: m._id, unit_number: m.unit_number }, 'totp.disabled', 'member', m._id);
-  },
-});
-export const totpDisable = action({
-  args: { token: v.string(), password: v.string() },
-  handler: async (ctx, a) => {
-    const g = await guardAction(ctx, a.token, { allowGated: true });
-    if (!(await verifyPassword(a.password.slice(0, 200), await ctx.runQuery(internal.auth.passwordHash, { member_id: g.me.id })))) fail('invalid_credentials', 'Password is incorrect');
-    await ctx.runMutation(internal.auth.clearTotp, { member_id: g.me.id });
+    const g = await guard(ctx, a.token, { allowGated: true });
+    const m = (await ctx.db.get(g.me.id))!;
+    if (!m.totp_enabled || !m.totp_secret_enc) bad('Two-step verification is not on');
+    // Turning it off takes a fresh code: a borrowed, unlocked screen is not enough.
+    const step = await verifyTotp(await decrypt(m.totp_secret_enc!, m._id), a.code.slice(0, 10), m.totp_last_step, Date.now());
+    if (!step) fail('invalid_totp', 'Incorrect authenticator code');
+    await ctx.db.patch(m._id, { totp_enabled: false, totp_secret_enc: undefined, totp_last_step: 0 });
+    await audit(ctx, g.me, 'totp.disabled', 'member', m._id);
     return null;
   },
 });
