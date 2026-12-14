@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { CME_CATEGORIES, CREDENTIAL_KINDS } from '../../../shared.ts';
 import { api, mut, useQ } from '../api.ts';
-import { Err, Field, Loading, fmtDate, has, today, useAction, useAuth } from '../ui.tsx';
+import { Table, Err, Field, Loading, fmtDate, has, today, useAction, useAuth } from '../ui.tsx';
 
 export function Credentials({ memberId, manage }: { memberId: string; manage: boolean }) {
   const { data, error } = useQ(api.ops.credentials, { member_id: memberId as any });
@@ -13,7 +13,7 @@ export function Credentials({ memberId, manage }: { memberId: string; manage: bo
     <div className="stack">
       <Err msg={error || act.error} />
       <div className="tablewrap">
-        <table>
+        <Table>
           <thead><tr><th>Certificate</th><th>Number</th><th>Issued</th><th>Expires</th><th>Notes</th><th /></tr></thead>
           <tbody>
             {data?.credentials.map((c: any) => (
@@ -23,7 +23,7 @@ export function Credentials({ memberId, manage }: { memberId: string; manage: bo
             ))}
             {data && !data.credentials.length && <tr><td colSpan={6} className="muted">No certificates on file.</td></tr>}
           </tbody>
-        </table>
+        </Table>
       </div>
       {manage && (
         <form className="filters" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await mut(api.ops.addCredential, { member_id: memberId as any, ...f, issued_on: f.issued_on || undefined, expires_on: f.expires_on || undefined }); setF(blank); }); }}>
@@ -72,10 +72,10 @@ export function Training() {
             <section className="card">
               <h2>CME hours by member</h2>
               <div className="tablewrap">
-                <table>
+                <Table>
                   <thead><tr><th>Unit</th><th>Name</th><th>Level</th><th>Certification expires</th><th className="num">Hours logged</th><th className="num">Verified</th></tr></thead>
                   <tbody>{data.totals.map((t: any) => <tr key={t.id}><td><b>{t.unit_number}</b></td><td>{t.name}</td><td>{t.cert_level}</td><td>{fmtDate(t.cert_expires)}</td><td className="num">{t.hours}</td><td className="num">{t.verified}</td></tr>)}</tbody>
-                </table>
+                </Table>
               </div>
             </section>
           )}
@@ -83,7 +83,7 @@ export function Training() {
           <section className="card stack">
             <h2>CME record <span className="muted small">{sum} hours since {fmtDate(from)}</span></h2>
             <div className="tablewrap">
-              <table>
+              <Table>
                 <thead><tr>{overseer && <th>Unit</th>}<th>Date</th><th>Topic</th><th>Category</th><th>Provider</th><th className="num">Hours</th><th>Verified</th><th /></tr></thead>
                 <tbody>
                   {mine.map((r: any) => (
@@ -96,7 +96,7 @@ export function Training() {
                   ))}
                   {!mine.length && <tr><td colSpan={8} className="muted">No CME recorded in this period.</td></tr>}
                 </tbody>
-              </table>
+              </Table>
             </div>
             {(has(me, 'member') || (manager && who)) && (
               <form className="filters" onSubmit={add}>

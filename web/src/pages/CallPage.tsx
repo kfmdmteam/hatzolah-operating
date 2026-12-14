@@ -24,7 +24,7 @@ export function CallPage() {
   const onCall = call.responders.some((r: any) => r.member_id === me.id);
   const gap = (a?: number, b?: number) => (a && b ? fmtDur((a - b) / 1000) : '—');
   return (
-    <div className="stack">
+    <div className="stack call-detail">
       <div className="bar">
         <h1><Priority p={call.priority} /> {call.nature} <span className="muted">#{call.call_number}</span> <Status s={call.status} /></h1>
         <div className="actions">
@@ -36,11 +36,11 @@ export function CallPage() {
       <Err msg={act.error || error} />
       <div className="cols">
         <section className="card">
-          <h2>Details</h2>
+          <h2>Call details</h2>
           <dl>
             {call.als_requested_at && <><dt>ALS requested</dt><dd>{fmtTime(call.als_requested_at)}</dd></>}
             <dt>Received</dt><dd>{fmtDateTime(call.created_at)}</dd>
-            <dt>Address</dt><dd>{d.address}{d.apt && ` · Apt ${d.apt}`}{d.cross_street && ` (x ${d.cross_street})`}</dd>
+            <dt>Address</dt><dd className="detail-address">{d.address}{d.apt && ` · Apt ${d.apt}`}{d.cross_street && ` (x ${d.cross_street})`}</dd>
             <dt>Zone</dt><dd>{call.zone || '—'}</dd>
             <dt>Callback</dt><dd>{d.callback_phone ? <a href={`tel:${d.callback_phone}`}>{d.callback_phone}</a> : '—'}{d.caller_name && ` (${d.caller_name})`}</dd>
             <dt>Patient</dt><dd>{d.patient_info || '—'}</dd>

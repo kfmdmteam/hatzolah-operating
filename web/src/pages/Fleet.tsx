@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { STOCK_REASONS, VEHICLE_LOG_KINDS } from '../../../shared.ts';
 import { api, mut, useQ } from '../api.ts';
-import { Err, Field, Loading, Modal, daysAgo, fmtDate, fmtDateTime, has, today, useAction, useAuth } from '../ui.tsx';
+import { Table, Err, Field, Loading, Modal, daysAgo, fmtDate, fmtDateTime, has, today, useAction, useAuth } from '../ui.tsx';
 
 function LogForm({ vehicle, onClose }: { vehicle: any; onClose: () => void }) {
   const [f, setF] = useState({ kind: 'check', ok: true, odometer: '', notes: '' });
@@ -66,13 +66,13 @@ function Vehicles() {
         </ul>
       </section>
       <div className="tablewrap">
-        <table>
+        <Table>
           <thead><tr><th>When</th><th>Vehicle</th><th>Type</th><th>By</th><th className="num">Odometer</th><th>Notes</th></tr></thead>
           <tbody>
             {data.logs.map((l: any) => <tr key={l.id}><td>{fmtDateTime(l.at)}</td><td>{l.call_sign}</td><td>{l.kind}{!l.ok && (l.resolved_at ? ' (fixed)' : ' (open)')}</td><td>{l.unit_number}</td><td className="num">{l.odometer ?? '—'}</td><td>{l.notes}</td></tr>)}
             {!data.logs.length && <tr><td colSpan={6} className="muted">No entries in the last 60 days.</td></tr>}
           </tbody>
-        </table>
+        </Table>
       </div>
       {logFor && <LogForm vehicle={logFor} onClose={() => setLogFor(undefined)} />}
     </div>
@@ -150,7 +150,7 @@ function Stock() {
             <span className={problems ? 'errtext' : 'muted'}>{problems ? `${problems} item${problems > 1 ? 's' : ''} low or expiring across all locations` : 'All locations fully stocked'}</span>
           </div>
           <div className="tablewrap">
-            <table>
+            <Table>
               <thead><tr><th>Item</th><th>Category</th><th className="num">On hand</th><th className="num">Minimum</th><th>Expires</th><th>Status</th><th /></tr></thead>
               <tbody>
                 {items.map((i: any) => {
@@ -165,7 +165,7 @@ function Stock() {
                 })}
                 {!items.length && <tr><td colSpan={7} className="muted">{only ? 'Nothing low or expiring here.' : 'No items yet.'}</td></tr>}
               </tbody>
-            </table>
+            </Table>
           </div>
         </>
       )}
@@ -188,13 +188,13 @@ function Stock() {
       <div className="actions left"><button onClick={() => setHistory(!history)}>{history ? 'Hide' : 'Show'} stock movement history</button></div>
       {history && moves.data && (
         <div className="tablewrap">
-          <table>
+          <Table>
             <thead><tr><th>When</th><th>Item</th><th>Location</th><th className="num">Change</th><th className="num">After</th><th>Reason</th><th>By</th><th>Note</th></tr></thead>
             <tbody>
               {moves.data.moves.map((m: any) => <tr key={m.id}><td>{fmtDateTime(m.at)}</td><td>{m.item}</td><td>{m.location}</td><td className="num">{m.delta > 0 ? `+${m.delta}` : m.delta}</td><td className="num">{m.qty_after}</td><td>{m.reason}</td><td>{m.unit_number}</td><td>{m.note}</td></tr>)}
               {!moves.data.moves.length && <tr><td colSpan={8} className="muted">No movements yet.</td></tr>}
             </tbody>
-          </table>
+          </Table>
         </div>
       )}
       {edit && <MoveForm item={edit.item} location={edit.location} level={level(edit.item.id, edit.location.id)} manager={manager} onClose={() => setEdit(undefined)} />}
@@ -209,7 +209,7 @@ export function Fleet() {
     <div className="stack">
       <div className="bar">
         <h1>Fleet &amp; stock</h1>
-        <div className="tabs"><button className={tab === 'vehicles' ? 'on' : ''} onClick={() => setTab('vehicles')}>Vehicles</button><button className={tab === 'stock' ? 'on' : ''} onClick={() => setTab('stock')}>Stock</button></div>
+        <div className="tabs" aria-label="View options"><button aria-pressed={tab === 'vehicles'} className={tab === 'vehicles' ? 'on' : ''} onClick={() => setTab('vehicles')}>Vehicles</button><button aria-pressed={tab === 'stock'} className={tab === 'stock' ? 'on' : ''} onClick={() => setTab('stock')}>Stock</button></div>
       </div>
       {tab === 'vehicles' ? <Vehicles /> : <Stock />}
     </div>

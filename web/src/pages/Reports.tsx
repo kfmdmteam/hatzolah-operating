@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, mut, useQ } from '../api.ts';
-import { Err, Field, Loading, daysAgo, fmtDate, fmtDateTime, fmtDur, today, useAction } from '../ui.tsx';
+import { Table, Err, Field, Loading, daysAgo, fmtDate, fmtDateTime, fmtDur, today, useAction } from '../ui.tsx';
 
 type Row = { label: string | number; n: number };
 
@@ -76,8 +76,8 @@ export function Reports() {
     <div className="stack">
       <div className="bar">
         <h1>Statistics</h1>
-        <div className="tabs">
-          {(['summary', 'members', 'compliance'] as const).map((t) => <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{{ summary: 'Calls', members: 'Members', compliance: 'Compliance' }[t]}</button>)}
+        <div className="tabs" aria-label="View options">
+          {(['summary', 'members', 'compliance'] as const).map((t) => <button key={t} aria-pressed={tab === t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{{ summary: 'Calls', members: 'Members', compliance: 'Compliance' }[t]}</button>)}
         </div>
       </div>
       {tab === 'members' && <p className="muted small">Member figures are kept by calendar month: the range below is widened to whole months.</p>}
@@ -120,7 +120,7 @@ export function Reports() {
         </>
       ) : tab === 'members' ? (
         <div className="tablewrap">
-          <table>
+          <Table>
             <thead><tr><th>Unit</th><th>Name</th><th>Level</th><th className="num">Calls</th><th className="num">Arrived on scene</th><th className="num">Median dispatch → scene</th><th className="num">Reports filed</th><th>Last call</th></tr></thead>
             <tbody>
               {d.members.map((m: any) => (
@@ -128,7 +128,7 @@ export function Reports() {
                   <td className="num">{fmtDur(m.scene_median)}</td><td className="num">{m.pcrs}</td><td>{fmtDate(m.last_call)}</td></tr>
               ))}
             </tbody>
-          </table>
+          </Table>
         </div>
       ) : (
         <div className="stack">
@@ -140,37 +140,37 @@ export function Reports() {
           </div>
           <section className="card">
             <h2>Certifications expired or expiring within 60 days</h2>
-            <table><thead><tr><th>Unit</th><th>Name</th><th>Level</th><th>Certification expires</th><th>CPR expires</th></tr></thead>
+            <Table><thead><tr><th>Unit</th><th>Name</th><th>Level</th><th>Certification expires</th><th>CPR expires</th></tr></thead>
               <tbody>
                 {d.certs.map((m: any) => <tr key={m.id}><td><b>{m.unit_number}</b></td><td>{m.name}</td><td>{m.cert_level}</td>
                   <td className={m.cert_expires && m.cert_expires < today() ? 'errtext' : ''}>{fmtDate(m.cert_expires)}</td>
                   <td className={m.cpr_expires && m.cpr_expires < today() ? 'errtext' : ''}>{fmtDate(m.cpr_expires)}</td></tr>)}
                 {!d.certs.length && <tr><td colSpan={5} className="muted">All certifications are current.</td></tr>}
-              </tbody></table>
+              </tbody></Table>
           </section>
           <section className="card">
             <h2>Other certificates expired or expiring within 60 days</h2>
-            <table><thead><tr><th>Unit</th><th>Name</th><th>Certificate</th><th>Number</th><th>Expires</th></tr></thead>
+            <Table><thead><tr><th>Unit</th><th>Name</th><th>Certificate</th><th>Number</th><th>Expires</th></tr></thead>
               <tbody>
                 {d.credentials.map((c: any) => <tr key={c.id}><td><b>{c.unit_number}</b></td><td>{c.name}</td><td>{c.kind}</td><td>{c.number || '—'}</td><td className={c.expires_on < today() ? 'errtext' : ''}>{fmtDate(c.expires_on)}</td></tr>)}
                 {!d.credentials.length && <tr><td colSpan={5} className="muted">None.</td></tr>}
-              </tbody></table>
+              </tbody></Table>
           </section>
           <section className="card">
             <h2>Closed calls with no patient care report</h2>
-            <table><thead><tr><th>Call #</th><th>Time</th><th>Nature</th><th>Disposition</th><th>Units</th></tr></thead>
+            <Table><thead><tr><th>Call #</th><th>Time</th><th>Nature</th><th>Disposition</th><th>Units</th></tr></thead>
               <tbody>
                 {d.missingPcr.map((c: any) => <tr key={c.id}><td><Link to={`/calls/${c.id}`}>{c.call_number}</Link></td><td>{fmtDateTime(c.created_at)}</td><td>{c.nature}</td><td>{c.disposition}</td><td>{c.units ?? '—'}</td></tr>)}
                 {!d.missingPcr.length && <tr><td colSpan={5} className="muted">Every call has a report.</td></tr>}
-              </tbody></table>
+              </tbody></Table>
           </section>
           <section className="card">
             <h2>Drafts untouched for more than 24 hours</h2>
-            <table><thead><tr><th>Call #</th><th>Author</th><th>Status</th><th>Last edited</th></tr></thead>
+            <Table><thead><tr><th>Call #</th><th>Author</th><th>Status</th><th>Last edited</th></tr></thead>
               <tbody>
                 {d.staleDrafts.map((p: any) => <tr key={p.id}><td><Link to={`/pcrs/${p.id}`}>{p.call_number}</Link></td><td>{p.unit_number}</td><td>{p.status}</td><td>{fmtDateTime(p.updated_at)}</td></tr>)}
                 {!d.staleDrafts.length && <tr><td colSpan={4} className="muted">None.</td></tr>}
-              </tbody></table>
+              </tbody></Table>
           </section>
         </div>
       )}

@@ -18,7 +18,10 @@ import { PcrEdit } from './pages/PcrEdit.tsx';
 import { PcrList } from './pages/PcrList.tsx';
 import { Reports } from './pages/Reports.tsx';
 import './styles.css';
-import { AuthCtx, Err, Field, fmtDateTime, fmtTime, has, isReviewer, seesCalls, useAction, type Me } from './ui.tsx';
+import './styles/design.css';
+import './styles/responsive.css';
+import { Brand, ThemeControl, NavIcon } from './shell.tsx';
+import { AuthCtx, Err, Loading, Field, fmtDateTime, fmtTime, has, isReviewer, seesCalls, useAction, type Me } from './ui.tsx';
 
 type Session = { me: Me; org: string; idleMinutes: number };
 
@@ -58,9 +61,11 @@ function Login({ onDone, notice }: { onDone: (s: { token: string; lastLogin: num
   if (!isAuthenticated)
     return (
       <main className="login">
-        <div className="stack">
+        <div className="stack login-content">
+          <div className="login-brand"><Brand /><ThemeControl /></div>
+          <div className="login-intro"><h1>Ready when you are.</h1><p className="muted">Sign in to your operations workspace.</p></div>
           {notice && <div className="alert">{notice}</div>}
-          {isLoading ? <div className="muted pad">Loading…</div> : <SignIn routing="hash" withSignUp />}
+          {isLoading ? <Loading /> : <SignIn routing="hash" withSignUp appearance={{ elements: { cardBox: "auth-card", card: "auth-inner", formButtonPrimary: "auth-primary", formFieldInput: "auth-input", headerTitle: "auth-title", headerSubtitle: "auth-muted", footer: "auth-footer", socialButtonsBlockButton: "auth-social" } }} />}
           <p className="muted small">Authorized members only. Access to patient information is logged.</p>
         </div>
       </main>
@@ -68,7 +73,7 @@ function Login({ onDone, notice }: { onDone: (s: { token: string; lastLogin: num
   return (
     <main className="login">
       <form className="card" onSubmit={(e) => { e.preventDefault(); exchange(needTotp ? totp : undefined); }}>
-        <h1><span className="star" aria-hidden>✚</span> EMS sign in</h1>
+        <Brand /><h1>Verify your sign-in</h1>
         <Err msg={act.error} />
         {needTotp && (
           <Field label="Authenticator code" hint="6-digit code from your authenticator app">
@@ -76,7 +81,7 @@ function Login({ onDone, notice }: { onDone: (s: { token: string; lastLogin: num
           </Field>
         )}
         {(needTotp || act.error) && <button className="primary big" disabled={act.busy}>{needTotp ? 'Continue' : 'Try again'}</button>}
-        {!needTotp && !act.error && <p className="muted">Signing in…</p>}
+        {!needTotp && !act.error && <Loading />}
         <button type="button" className="ghost" onClick={() => clerk.signOut()}>Use a different account</button>
       </form>
     </main>
@@ -126,7 +131,7 @@ function App() {
   }, [signedIn]);
 
   if (!token) return <><LinkBanner /><Login onDone={(s) => { setNotice(''); setLastLogin(s.lastLogin); setToken(s.token); }} notice={notice} /></>;
-  if (!session) return <><LinkBanner /><div className="muted pad">{who.error || 'Loading…'}</div></>;
+  if (!session) return <><LinkBanner />{who.error ? <Err msg={who.error} /> : <Loading />}</>;
   const { me, org } = session;
   const reload = async () => {};
   const signOut = () => mut(api.auth.logout).catch(() => {}).finally(endSession);
@@ -136,6 +141,8 @@ function App() {
       <main className="login">
         <LinkBanner />
         <div className={me.gate === 'policy_ack' ? 'card widecard' : 'card'}>
+          <Brand />
+          <p className="eyebrow">Secure onboarding</p>
           {me.gate === 'policy_ack' ? (
             <>
               <h1>Confidentiality agreement</h1>
@@ -160,22 +167,23 @@ function App() {
   return (
     <AuthCtx.Provider value={{ me, org, reload }}>
       <LinkBanner />
+      <a className="skip-link" href="#main-content">Skip to content</a>
       <header className="top">
-        <strong className="brand"><span className="star" aria-hidden>✚</span> {org}</strong>
-        <nav>
-          {seesCalls(me) && <NavLink to="/" end>Board</NavLink>}
-          {seesCalls(me) && <NavLink to="/calls">Calls</NavLink>}
-          {has(me, 'member', 'supervisor', 'admin') && <NavLink to="/pcrs">Patient reports</NavLink>}
-          <NavLink to="/fleet">Fleet &amp; stock</NavLink>
-          <NavLink to="/training">Training</NavLink>
-          {stats && <NavLink to="/stats">Statistics</NavLink>}
-          {privacy && <NavLink to="/privacy">Privacy</NavLink>}
-          {has(me, 'admin') && <NavLink to="/admin">Admin</NavLink>}
+        <Brand name={org} /><span className="nav-caption">Operations workspace</span>
+        <nav aria-label="Main navigation">
+          {seesCalls(me) && <NavLink to="/" end><NavIcon name="board" /><span>Board</span></NavLink>}
+          {seesCalls(me) && <NavLink to="/calls"><NavIcon name="calls" /><span>Calls</span></NavLink>}
+          {has(me, 'member', 'supervisor', 'admin') && <NavLink to="/pcrs"><NavIcon name="reports" /><span>Patient reports</span></NavLink>}
+          <NavLink to="/fleet"><NavIcon name="fleet" /><span>Fleet &amp; stock</span></NavLink>
+          <NavLink to="/training"><NavIcon name="training" /><span>Training</span></NavLink>
+          {stats && <NavLink to="/stats"><NavIcon name="stats" /><span>Statistics</span></NavLink>}
+          {privacy && <NavLink to="/privacy"><NavIcon name="privacy" /><span>Privacy</span></NavLink>}
+          {has(me, 'admin') && <NavLink to="/admin"><NavIcon name="admin" /><span>Admin</span></NavLink>}
         </nav>
-        <NavLink to="/account" className="who">{me.unit_number}</NavLink>
+        <div className="user-area"><NavLink to="/account" className="who"><span className="avatar">{me.first_name.slice(0, 1)}{me.last_name.slice(0, 1)}</span><span>{me.first_name} {me.last_name}<small>Unit {me.unit_number} / Account</small></span></NavLink><ThemeControl /></div>
         <button className="ghost" onClick={signOut}>Sign out</button>
       </header>
-      <main className="page">
+      <main className="page" id="main-content" tabIndex={-1}>
         {lastLogin !== undefined && (
           <div className="alert notice">
             {lastLogin ? `Your previous sign-in was ${fmtDateTime(lastLogin)}.` : 'This is your first sign-in.'} If that is not right, tell the privacy officer.

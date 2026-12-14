@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { DISCLOSURE_PURPOSES, PCR_OUTCOMES } from '../../../shared.ts';
 import { api, mut, useQ } from '../api.ts';
-import { Err, Field, Loading, Restricted, Status, fmtDate, fmtDateTime, has, today, useAction, useAuth, useOpened } from '../ui.tsx';
+import { Table, Err, Field, Loading, Restricted, Status, fmtDate, fmtDateTime, has, today, useAction, useAuth, useOpened } from '../ui.tsx';
 import { useLookups } from './Board.tsx';
 
 const VITALS: [string, string, boolean][] = [
@@ -134,9 +134,10 @@ export function PcrEdit() {
       <Err msg={act.error} />
       {doc.review_note && <div className={doc.status === 'returned' ? 'alert error' : 'alert'}><b>Reviewer note:</b> {doc.review_note}</div>}
 
+      <nav className="section-nav noprint" aria-label="Report sections">{["Patient", "History", "Assessment", "Vital signs", "Treatments and medications", "Narrative", "Disposition", "Signatures"].map((title) => <a key={title} href={`#pcr-${title.toLowerCase().replaceAll(" ", "-")}`}>{title}</a>)}</nav>
       <fieldset disabled={ro} className="stack">
         <section className="card grid">
-          <h2 className="wide">Patient</h2>
+          <h2 className="wide" id="pcr-patient">Patient</h2>
           <Field label="First name"><input {...txt('patient', 'first_name')} /></Field>
           <Field label="Last name"><input {...txt('patient', 'last_name')} /></Field>
           <Field label="Date of birth"><input type="date" {...txt('patient', 'dob')} /></Field>
@@ -150,7 +151,7 @@ export function PcrEdit() {
         </section>
 
         <section className="card grid">
-          <h2 className="wide">History</h2>
+          <h2 className="wide" id="pcr-history">History</h2>
           <Field label="Chief complaint" wide><input {...txt('history', 'chief_complaint')} /></Field>
           <Field label="History of present illness" wide><textarea rows={3} {...txt('history', 'hpi')} /></Field>
           <Field label="Past medical history"><textarea rows={2} {...txt('history', 'pmh')} /></Field>
@@ -159,7 +160,7 @@ export function PcrEdit() {
         </section>
 
         <section className="card grid">
-          <h2 className="wide">Assessment</h2>
+          <h2 className="wide" id="pcr-assessment">Assessment</h2>
           <Field label="Level of consciousness">
             <select {...txt('assessment', 'loc')}><option value="">—</option><option>Alert</option><option>Verbal</option><option>Pain</option><option>Unresponsive</option></select>
           </Field>
@@ -170,9 +171,9 @@ export function PcrEdit() {
         </section>
 
         <section className="card">
-          <h2>Vital signs</h2>
+          <h2 id="pcr-vital-signs">Vital signs</h2>
           <div className="tablewrap">
-            <table className="entry">
+            <Table className="entry">
               <thead><tr>{VITALS.map(([, l]) => <th key={l}>{l}</th>)}<th /></tr></thead>
               <tbody>
                 {d.vitals.map((v: any, i: number) => (
@@ -188,15 +189,15 @@ export function PcrEdit() {
                 ))}
                 {!d.vitals.length && <tr><td colSpan={10} className="muted">No vitals recorded</td></tr>}
               </tbody>
-            </table>
+            </Table>
           </div>
           <button type="button" className="noprint" onClick={() => change({ ...d, vitals: [...d.vitals, blankVitals()] })}>+ Add vitals set</button>
         </section>
 
         <section className="card">
-          <h2>Treatments and medications</h2>
+          <h2 id="pcr-treatments-and-medications">Treatments and medications</h2>
           <div className="tablewrap">
-            <table className="entry">
+            <Table className="entry">
               <thead><tr><th>Time</th><th>Type</th><th>Treatment / drug</th><th>Dose</th><th>Route</th><th>By (unit)</th><th>Response</th><th /></tr></thead>
               <tbody>
                 {d.treatments.map((t: any, i: number) => (
@@ -211,18 +212,18 @@ export function PcrEdit() {
                 ))}
                 {!d.treatments.length && <tr><td colSpan={8} className="muted">None recorded</td></tr>}
               </tbody>
-            </table>
+            </Table>
           </div>
           <button type="button" className="noprint" onClick={() => change({ ...d, treatments: [...d.treatments, blankTx()] })}>+ Add treatment</button>
         </section>
 
         <section className="card">
-          <h2>Narrative</h2>
+          <h2 id="pcr-narrative">Narrative</h2>
           <textarea rows={8} aria-label="Narrative" value={d.narrative} onChange={(e) => change({ ...d, narrative: e.target.value })} />
         </section>
 
         <section className="card grid">
-          <h2 className="wide">Disposition</h2>
+          <h2 className="wide" id="pcr-disposition">Disposition</h2>
           <Field label="Outcome">
             <select {...txt('disposition', 'outcome')}><option value="">Choose…</option>{PCR_OUTCOMES.map((o) => <option key={o}>{o}</option>)}</select>
           </Field>
@@ -247,7 +248,7 @@ export function PcrEdit() {
         </section>
 
         <section className="card grid">
-          <h2 className="wide">Signatures</h2>
+          <h2 className="wide" id="pcr-signatures">Signatures</h2>
           <Field label="Crew member (type full name)" hint="Typing your name attests that this report is accurate."><input {...txt('signatures', 'crew')} /></Field>
           <Field label="Patient / guardian (typed name)"><input {...txt('signatures', 'patient')} /></Field>
           <Field label="If no patient signature, why" wide><input {...txt('signatures', 'patient_unable_reason')} /></Field>

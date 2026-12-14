@@ -166,7 +166,7 @@ function CallCard({ call, members, vehicles, deadlines }: { call: any; members: 
         <h3>{call.nature}</h3>
         {call.als_requested_at && <span className="chip p1">ALS</span>}
         <Status s={call.status} />
-        <span className="timer" title="Time since call was created">{fmtDur(age)}</span>
+        <span className="timer" title="Time since call was created"><small>Elapsed</small>{fmtDur(age)}</span>
       </header>
       {alarms.map((a) => <div key={a.kind} className="alarm" role="alert">⚠ {ALARM_TEXT[a.kind] ?? a.kind} <span>since {fmtTime(a.at)}</span></div>)}
       {next && left > 0 && <div className={left < 30 ? 'deadline soon' : 'deadline'}>{next[0]} within {fmtDur(left)}</div>}
@@ -183,7 +183,7 @@ function CallCard({ call, members, vehicles, deadlines }: { call: any; members: 
         {!onCall.size && <li className="muted">No units assigned</li>}
       </ul>
       <Err msg={act.error} />
-      <footer>
+      <footer className="response-actions">
         {mine
           ? NEXT[mine.status].map((s) => (
             <button key={s} className={s === 'cleared' ? '' : 'primary big'} disabled={act.busy}
@@ -299,7 +299,7 @@ export function Board() {
     <div className="board">
       <section>
         <div className="bar">
-          <h1>Active calls {calls.data && <span className="count">{calls.data.calls.length}</span>}</h1>
+          <h1><span className="eyebrow">Dispatch / current operations</span>Active calls {calls.data && <span className="count">{calls.data.calls.length}</span>}</h1>
           <div className="actions">
             <span className={desk.length ? 'muted' : 'errtext'}>{desk.length ? `Dispatcher on desk: ${desk.map((d) => d.unit_number).join(', ')}` : 'No dispatcher signed on to the desk'}</span>
             {has(me, 'dispatcher') && <button disabled={duty.busy} onClick={() => duty.run(() => mut(api.watchdog.desk, { on: !onDesk }))}>{onDesk ? 'Sign off desk' : 'Sign on to desk'}</button>}
@@ -311,8 +311,8 @@ export function Board() {
         {has(me, 'member') && <AlertNudge />}
         <Err msg={calls.error && `${calls.error} — showing the last data received.`} />
         {!calls.data ? !calls.error && <Loading /> : calls.data.calls.length === 0
-          ? <div className="empty">No active calls.</div>
-          : <div className="calls">{calls.data.calls.map((c: any) => <CallCard key={c.id} call={c} members={members} vehicles={vehicles} deadlines={calls.data!.deadlines} />)}</div>}
+          ? <div className="empty"><strong>No active calls</strong><p>New calls will appear here. Keep monitoring the radio.</p></div>
+          : <div className="calls">{[...calls.data.calls].sort((a: any, b: any) => a.priority - b.priority || a.created_at - b.created_at).map((c: any) => <CallCard key={c.id} call={c} members={members} vehicles={vehicles} deadlines={calls.data!.deadlines} />)}</div>}
       </section>
       <aside>
         <div className="bar">

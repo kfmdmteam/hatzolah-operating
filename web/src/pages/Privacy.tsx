@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ROLE_INFO, type Role } from '../../../shared.ts';
 import { api, mut, useQ } from '../api.ts';
-import { Err, Field, Loading, Modal, fmtDate, fmtDateTime, useAction } from '../ui.tsx';
+import { Table, Err, Field, Loading, Modal, fmtDate, fmtDateTime, useAction } from '../ui.tsx';
 import { Audit } from './Admin.tsx';
 
 function Workforce() {
@@ -13,7 +13,7 @@ function Workforce() {
     <div className="stack">
       <p className={bad ? 'errtext' : 'muted'}>{bad ? `${bad} of ${data.rows.length} people need attention.` : `All ${data.rows.length} people are in good standing.`}</p>
       <div className="tablewrap">
-        <table>
+        <Table>
           <thead><tr><th>Unit</th><th>Name</th><th>Roles</th><th>HIPAA training</th><th>Agreement signed</th><th>Two-step</th><th>Last sign-in</th><th>Needs attention</th></tr></thead>
           <tbody>
             {data.rows.map((m: any) => (
@@ -22,7 +22,7 @@ function Workforce() {
                 <td className="errtext">{m.issues.join('; ')}</td></tr>
             ))}
           </tbody>
-        </table>
+        </Table>
       </div>
     </div>
   );
@@ -40,7 +40,7 @@ function AccessReport() {
       <Err msg={error} />
       {!data ? !error && <Loading /> : (
         <div className="tablewrap">
-          <table>
+          <Table>
             <thead><tr><th>Unit</th><th className="num">Report views</th><th className="num">Different reports</th><th className="num">Call views</th><th className="num">History searches</th><th className="num">Emergency access</th><th className="num">Prints / exports</th><th className="num">Failed sign-ins</th><th>Last activity</th></tr></thead>
             <tbody>
               {data.rows.map((r: any) => (
@@ -49,7 +49,7 @@ function AccessReport() {
               ))}
               {!data.rows.length && <tr><td colSpan={9} className="muted">No activity in this period.</td></tr>}
             </tbody>
-          </table>
+          </Table>
         </div>
       )}
     </div>
@@ -89,13 +89,13 @@ function DisclosureLog() {
     <div className="stack">
       <p className="muted small">To record a disclosure, open the patient care report and use “Record a disclosure”. Entries cannot be edited or deleted.</p>
       <div className="tablewrap">
-        <table>
+        <Table>
           <thead><tr><th>Disclosed</th><th>Call #</th><th>Purpose</th><th>Released to</th><th>What</th><th>Recorded by</th></tr></thead>
           <tbody>
             {data.rows.map((r: any) => <tr key={r.id}><td>{fmtDate(r.disclosed_on)}</td><td><Link to={`/pcrs/${r.pcr_id}`}>{r.call_number}</Link></td><td>{r.purpose}</td><td>{r.recipient}{r.recipient_address && <><br /><span className="muted small">{r.recipient_address}</span></>}</td><td>{r.description}</td><td>{r.recorded_by} · {fmtDate(r.recorded_at)}</td></tr>)}
             {!data.rows.length && <tr><td colSpan={6} className="muted">No disclosures recorded.</td></tr>}
           </tbody>
-        </table>
+        </Table>
       </div>
     </div>
   );
@@ -131,14 +131,14 @@ function Incidents() {
     <div className="stack">
       <p className="muted small">Anyone can report a problem from their Account page. Closed incidents stay on file.</p>
       <div className="tablewrap">
-        <table>
+        <Table>
           <thead><tr><th>Opened</th><th>What</th><th>Reported by</th><th>Severity</th><th>Status</th><th>Breach?</th><th /></tr></thead>
           <tbody>
             {data.rows.map((r: any) => <tr key={r.id} className={r.status === 'closed' ? 'inactive' : ''}><td>{fmtDateTime(r.opened_at)}</td><td><b>{r.title}</b></td><td>{r.reporter}</td><td>{r.severity}</td><td>{r.status}</td>
               <td className={r.breach ? 'errtext' : ''}>{r.breach === null ? 'Undetermined' : r.breach ? 'Yes' : 'No'}</td><td><button className="small" onClick={() => setEdit(r)}>Open</button></td></tr>)}
             {!data.rows.length && <tr><td colSpan={7} className="muted">No incidents reported.</td></tr>}
           </tbody>
-        </table>
+        </Table>
       </div>
       {edit && <IncidentEdit inc={edit} onClose={() => setEdit(undefined)} />}
     </div>
@@ -152,7 +152,7 @@ export function Privacy() {
     <div className="stack">
       <div className="bar">
         <h1>Privacy &amp; security</h1>
-        <div className="tabs">{(Object.keys(TABS) as (keyof typeof TABS)[]).map((t) => <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{TABS[t]}</button>)}</div>
+        <div className="tabs" aria-label="View options">{(Object.keys(TABS) as (keyof typeof TABS)[]).map((t) => <button key={t} aria-pressed={tab === t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{TABS[t]}</button>)}</div>
       </div>
       {tab === 'workforce' ? <Workforce /> : tab === 'access' ? <AccessReport /> : tab === 'emergency' ? <Emergency /> : tab === 'disclosures' ? <DisclosureLog /> : tab === 'incidents' ? <Incidents /> : <Audit />}
     </div>

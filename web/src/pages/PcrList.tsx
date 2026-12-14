@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, mut, useQ } from '../api.ts';
-import { Err, Loading, Status, fmtDateTime, isReviewer, useAction, useAuth } from '../ui.tsx';
+import { Table, Err, Loading, Status, fmtDateTime, isReviewer, useAction, useAuth } from '../ui.tsx';
 
 export function PcrList() {
   const { me } = useAuth();
@@ -13,10 +13,10 @@ export function PcrList() {
     <div className="stack">
       <div className="bar">
         <h1>Patient care reports</h1>
-        <div className="tabs">
-          {isReviewer(me) && <button className={scope === 'review' ? 'on' : ''} onClick={() => setScope('review')}>Awaiting review</button>}
-          <button className={scope === 'mine' ? 'on' : ''} onClick={() => setScope('mine')}>My reports</button>
-          {isReviewer(me) && <button className={scope === 'all' ? 'on' : ''} onClick={() => setScope('all')}>All</button>}
+        <div className="tabs" aria-label="View options">
+          {isReviewer(me) && <button aria-pressed={scope === 'review'} className={scope === 'review' ? 'on' : ''} onClick={() => setScope('review')}>Awaiting review</button>}
+          <button aria-pressed={scope === 'mine'} className={scope === 'mine' ? 'on' : ''} onClick={() => setScope('mine')}>My reports</button>
+          {isReviewer(me) && <button aria-pressed={scope === 'all'} className={scope === 'all' ? 'on' : ''} onClick={() => setScope('all')}>All</button>}
         </div>
       </div>
       <Err msg={error || act.error} />
@@ -36,7 +36,7 @@ export function PcrList() {
             </section>
           )}
           <div className="tablewrap">
-            <table>
+            <Table>
               <thead><tr><th>Call #</th><th>Call time</th><th>Nature</th><th>Author</th><th>Status</th><th>Outcome</th><th>Updated</th></tr></thead>
               <tbody>
                 {data.pcrs.map((p: any) => (
@@ -48,7 +48,7 @@ export function PcrList() {
                 ))}
                 {!data.pcrs.length && <tr><td colSpan={7} className="muted">{scope === 'review' ? 'Nothing is waiting for review.' : 'No reports yet.'}</td></tr>}
               </tbody>
-            </table>
+            </Table>
           </div>
         </>
       )}

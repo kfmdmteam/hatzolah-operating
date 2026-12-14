@@ -23,7 +23,7 @@ export function TwoStep() {
       ) : setup ? (
         <form className="stack" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await mut(api.auth.totpEnable, { code }); setSetup(undefined); setCode(''); await reload(); }); }}>
           <p>Open your authenticator app (Google Authenticator, Authy, 1Password…), choose <b>Scan a QR code</b> and point the phone at this:</p>
-          <img src={setup.qr} width={220} height={220} alt="QR code for your authenticator app" />
+          <img className="auth-qr" src={setup.qr} width={220} height={220} alt="QR code for your authenticator app" />
           <p className="muted small">On the phone that has the app? <a href={setup.uri}>Tap here to add it</a>. Cannot scan? Enter this key by hand:</p>
           <code className="secret">{setup.secret.match(/.{1,4}/g)!.join(' ')}</code>
           <Field label="6-digit code shown in the app"><input value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" required /></Field>

@@ -1,0 +1,112 @@
+﻿@media (min-width: 1800px) {
+  .board { grid-template-columns: minmax(0, 1fr) 350px; }
+  .call h3 { font-size: 1.35rem; }
+  .addr { font-size: 1.65rem; }
+  .timer { font-size: 1.5rem; }
+}
+@media (max-width: 1250px) {
+  .page { padding: 1.5rem; }
+  .board { grid-template-columns: minmax(0, 1fr) 275px; gap: 1rem; }
+  .board aside { padding: 1rem; }
+  .board > section > .bar { align-items: flex-start; }
+}
+@media (max-width: 1000px) {
+  .board { grid-template-columns: 1fr; }
+  .board aside { position: static; }
+  .cols { grid-template-columns: 1fr; }
+}
+@media (max-width: 760px) {
+  :root { font-size: 16px; }
+  .top { position: static; width: 100%; padding: 1rem; flex-direction: row; flex-wrap: wrap; align-items: center; border: 0; border-bottom: 1px solid var(--line); overflow: visible; }
+  .top .brand { flex: 1; font-size: 1rem; }
+  .nav-caption { display: none; }
+  .top > .ghost { min-height: 48px; }
+  .top .user-area { border: 0; padding: 0; display: flex; width: 100%; justify-content: space-between; gap: .75rem; align-items: center; }
+  .who { font-size: .8rem; padding: 0; }
+  .who small { font-size: .7rem; }
+  .theme-control { margin: 0; }
+  .theme-control > span { display: none; }
+  .theme-control select { min-height: 48px; }
+  .top nav { position: fixed; inset: auto 0 0; z-index: 15; flex-direction: row; flex-wrap: nowrap; gap: .25rem; padding: .4rem .5rem calc(.4rem + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--surface); box-shadow: 0 -4px 18px rgb(10 20 30 / .08); overflow-x: auto; }
+  .top nav a { flex: 1 0 72px; min-width: 72px; max-width: 115px; flex-direction: column; gap: .3rem; padding: .5rem .3rem; font-size: .65rem; text-align: center; line-height: 1.25; min-height: 62px; border-radius: 7px; }
+  .nav-icon { width: 21px; height: 21px; }
+  .page { margin: 0; padding: 1.25rem 1rem calc(7rem + env(safe-area-inset-bottom)); }
+  h1 { font-size: 1.65rem; }
+  h2 { font-size: 1.15rem; }
+  .stack { gap: 1.25rem; }
+  .card { padding: 1.1rem; }
+  .grid, .cols, .chartgrid { grid-template-columns: 1fr; }
+  .grid .wide { grid-column: auto; }
+  .bar { align-items: flex-start; }
+  .bar .tabs { width: 100%; }
+  .tabs button { min-height: 48px; flex: 1 1 auto; }
+  button, button.small, input, select, textarea, .button { min-height: 48px; }
+  button { white-space: normal; }
+  input, select, textarea { font-size: 1rem; }
+  .check { min-height: 48px; }
+  .filters { align-items: stretch; padding: 1rem; }
+  .filters .field { max-width: none; flex-basis: calc(50% - 1rem); min-width: 120px; }
+  .board > section > .bar > .actions { width: 100%; }
+  .board > section > .bar > .actions button { flex: 1; font-size: .85rem; }
+  .calls { grid-template-columns: minmax(0, 1fr); }
+  .call { padding: 1rem; }
+  .call h3 { font-size: 1.1rem; }
+  .call header .timer { flex-shrink: 0; }
+  .call header > .chip[class*=st-] { order: 4; }
+  .addr { font-size: 1.4rem; }
+  .call footer { display: grid; grid-template-columns: 1fr; gap: .75rem; }
+  .call footer select { width: 100%; font-size: 1rem; }
+  .response-actions button.primary.big { min-height: 72px; font-size: 1.25rem; order: -1; }
+  .responder select { min-height: 48px; }
+  .responder { gap: .6rem; }
+  .units li { min-height: 48px; }
+  .board aside .row { display: grid; grid-template-columns: 1fr 1fr; }
+  .board aside .row input { grid-column: 1 / -1; }
+  .alarm { font-size: 1rem; }
+  .linkdown { padding: 1rem; font-size: .9rem; }
+  .pcr > .bar:first-child { top: 0; padding: .8rem; gap: .6rem; }
+  .pcr > .bar:first-child h1 { font-size: 1.15rem; }
+  .pcr > .bar:first-child .actions { gap: .4rem; justify-content: flex-start; }
+  .pcr > .bar:first-child button { padding: .5rem; font-size: .75rem; }
+  .savestate { font-size: .75rem; }
+  .tablewrap { max-height: none; overflow: visible; border: 0; background: transparent; border-radius: 0; }
+  table:not(.entry), table:not(.entry) tbody { display: block; }
+  table:not(.entry) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  table:not(.entry) tbody tr { display: block; margin-bottom: .85rem; padding: .5rem 1rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+  table:not(.entry) td { display: block; padding: .7rem 0; text-align: left; font-size: .85rem; }
+  table:not(.entry) td::before { content: attr(data-label); display: block; margin-bottom: .3rem; color: var(--muted); font-size: .72rem; font-weight: 650; }
+  table:not(.entry) td[colspan] { display: block; padding: 1.25rem 0; }
+  table:not(.entry) td[colspan]::before { content: none; }
+  table:not(.entry) td > * { min-width: 0; justify-self: start; }
+  table:not(.entry) td > .chip { align-self: start; }
+  table:not(.entry) td > button { justify-self: stretch; }
+  .tablewrap:has(.entry) { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; }
+  .entry { min-width: 900px; }
+  dl { grid-template-columns: 7rem minmax(0, 1fr); gap: .65rem; }
+  dd { overflow-wrap: anywhere; }
+  .overlay { padding: 1rem .6rem; }
+  .modal { padding: 1.1rem; border-radius: 12px; }
+  .modal form > .actions:last-child { bottom: -1px; }
+  .login { padding: 2rem 1rem; }
+  .login .card { padding: 1.5rem; }
+  .secret { font-size: .85rem; }
+}
+@media print {
+  :root { color-scheme: light; --bg: white; --surface: white; --surface-2: white; --text: black; --muted: #333; --line: #999; --accent: #222; font-size: 11px; }
+  .top, .noprint, .skip-link, .linkdown { display: none !important; }
+  .page { margin: 0; padding: 0; max-width: none; }
+  .card { box-shadow: none; break-inside: avoid; padding: 1rem; }
+  .pcr > .bar:first-child { position: static; box-shadow: none; }
+  .tablewrap, .tablewrap:has(.entry) { overflow: visible; max-height: none; }
+  table, table:not(.entry) { display: table; min-width: 0; }
+  table tbody, table:not(.entry) tbody { display: table-row-group; }
+  table thead, table:not(.entry) thead { position: static; display: table-header-group; width: auto; height: auto; clip-path: none; overflow: visible; }
+  table tr, table:not(.entry) tbody tr { display: table-row; }
+  table td, table:not(.entry) td { display: table-cell; padding: .4rem; }
+  table td::before { display: none; }
+  th { position: static; }
+  input, select, textarea { min-height: 0; padding: .3rem; }
+  .grid { grid-template-columns: repeat(2, 1fr); }
+  .grid .wide { grid-column: 1 / -1; }
+  .chip { color: #222 !important; background: white !important; }
+}

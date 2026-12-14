@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { NATURES } from '../../../shared.ts';
 import { api, useQ } from '../api.ts';
-import { Err, Field, Loading, Priority, Status, daysAgo, fmtDateTime, isStaff, today, useAuth } from '../ui.tsx';
+import { Table, Err, Field, Loading, Priority, Status, daysAgo, fmtDateTime, isStaff, today, useAuth } from '../ui.tsx';
 
 export function History() {
   const { me } = useAuth();
@@ -26,7 +26,7 @@ export function History() {
       {!data ? !error && <Loading /> : (
         <>
           <div className="tablewrap">
-            <table>
+            <Table>
               <thead><tr><th>Call #</th><th>Received</th><th>P</th><th>Nature</th><th>Zone</th><th>Units</th><th>Status</th><th>Disposition</th></tr></thead>
               <tbody>
                 {data.calls.map((c: any) => (
@@ -43,7 +43,7 @@ export function History() {
                 ))}
                 {!data.calls.length && <tr><td colSpan={8} className="muted">No calls match these filters.</td></tr>}
               </tbody>
-            </table>
+            </Table>
           </div>
           <div className="actions">
             <button disabled={!pages.length} onClick={() => setPages(pages.slice(0, -1))}>← Newer</button>

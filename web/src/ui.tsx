@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { STATUS_LABEL, type Role } from '../../shared.ts';
 import { api, mut } from './api.ts';
 
@@ -34,7 +34,18 @@ export function useAction() {
 }
 
 export const Err = ({ msg }: { msg?: string }) => (msg ? <div className="alert error" role="alert">{msg}</div> : null);
-export const Loading = () => <div className="muted pad">Loading…</div>;
+export const Loading = () => <div className="loading-layout" role="status" aria-label="Loading content" aria-busy="true"><span className="sr-only">Loading content</span><div className="skeleton skeleton-heading" /><div className="skeleton skeleton-toolbar" /><div className="skeleton-panels">{[0, 1, 2].map((i) => <div className="skeleton-panel" key={i}><div className="skeleton" /><div className="skeleton" /><div className="skeleton" /></div>)}</div></div>;
+
+export function Table({ children, className }: { children: ReactNode; className?: string }) {
+  const ref = useRef<HTMLTableElement>(null);
+  useLayoutEffect(() => {
+    const table = ref.current;
+    if (!table) return;
+    const labels = Array.from(table.querySelectorAll('thead th')).map((th) => { th.setAttribute('scope', 'col'); return th.textContent || 'Actions'; });
+    table.querySelectorAll('tbody tr').forEach((tr) => Array.from(tr.children).forEach((td, i) => td.setAttribute('data-label', labels[i] || 'Actions')));
+  });
+  return <table ref={ref} className={className} role="table">{children}</table>;
+}
 
 export function Field({ label, children, wide, hint }: { label: string; children: ReactNode; wide?: boolean; hint?: string }) {
   return (
@@ -47,14 +58,31 @@ export function Field({ label, children, wide, hint }: { label: string; children
 }
 
 export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+  const dialog = useRef<HTMLDivElement>(null);
+  const opener = useRef(document.activeElement as HTMLElement | null);
+  const close = useRef(onClose);
+  useLayoutEffect(() => { close.current = onClose; }, [onClose]);
   useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', k);
-    return () => window.removeEventListener('keydown', k);
-  }, [onClose]);
+    const panel = dialog.current!;
+    const previous = opener.current;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const focusable = () => Array.from(panel.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex="0"]')).filter((el) => el.getClientRects().length > 0);
+    if (!panel.contains(document.activeElement)) (focusable()[0] || panel).focus();
+    const keys = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.preventDefault(); close.current(); }
+      if (e.key !== 'Tab') return;
+      const items = focusable(), first = items[0], last = items.at(-1);
+      if (!first) { e.preventDefault(); panel.focus(); }
+      else if (e.shiftKey && (document.activeElement === first || !panel.contains(document.activeElement))) { e.preventDefault(); last?.focus(); }
+      else if (!e.shiftKey && (document.activeElement === last || !panel.contains(document.activeElement))) { e.preventDefault(); first.focus(); }
+    };
+    window.addEventListener('keydown', keys);
+    return () => { window.removeEventListener('keydown', keys); document.body.style.overflow = previousOverflow; previous?.focus(); };
+  }, []);
   return (
     <div className="overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className={wide ? 'modal wide' : 'modal'} role="dialog" aria-modal="true" aria-label={title}>
+      <div ref={dialog} className={wide ? 'modal wide' : 'modal'} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}>
         <header><h2>{title}</h2><button className="ghost" onClick={onClose} aria-label="Close">✕</button></header>
         {children}
       </div>

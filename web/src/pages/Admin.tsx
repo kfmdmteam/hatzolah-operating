@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { CERT_LEVELS, ROLES, ROLE_INFO, type Role } from '../../../shared.ts';
 import { Credentials } from './Training.tsx';
 import { api, mut, useQ } from '../api.ts';
-import { Err, Field, Loading, Modal, fmtDate, fmtDateTime, today, useAction } from '../ui.tsx';
+import { Table, Err, Field, Loading, Modal, fmtDate, fmtDateTime, today, useAction } from '../ui.tsx';
 
 function MemberForm({ member, onClose }: { member?: any; onClose: () => void }) {
   const [f, setF] = useState({
@@ -31,6 +31,7 @@ function MemberForm({ member, onClose }: { member?: any; onClose: () => void }) 
     <Modal title={member ? `Edit ${member.unit_number}` : 'Add member'} onClose={onClose} wide>
       <form className="grid" onSubmit={save}>
         <Err msg={act.error} />
+        <h2 className="wide">Member identity</h2>
         <Field label="Unit number"><input value={f.unit_number} onChange={set('unit_number')} required maxLength={20} autoFocus={!member} /></Field>
         <Field label="Phone"><input value={f.phone} onChange={set('phone')} inputMode="tel" /></Field>
         <fieldset className="wide roles">
@@ -42,6 +43,7 @@ function MemberForm({ member, onClose }: { member?: any; onClose: () => void }) 
             </label>
           ))}
         </fieldset>
+        <h2 className="wide">Contact and credentials</h2>
         <Field label="First name"><input value={f.first_name} onChange={set('first_name')} required /></Field>
         <Field label="Last name"><input value={f.last_name} onChange={set('last_name')} required /></Field>
         <Field label="Email" hint="The member signs in with this address"><input type="email" value={f.email} onChange={set('email')} required /></Field>
@@ -71,7 +73,7 @@ function Members() {
     <>
       <div className="actions"><button className="primary" onClick={() => setEdit({})}>+ Add member</button></div>
       <div className="tablewrap">
-        <table>
+        <Table>
           <thead><tr><th>Unit</th><th>Name</th><th>Role</th><th>Level</th><th>Cert expires</th><th>CPR expires</th><th>Phone</th><th>Security</th><th /></tr></thead>
           <tbody>
             {data.members.map((m: any) => (
@@ -83,7 +85,7 @@ function Members() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </Table>
       </div>
       {edit && <MemberForm member={edit.id ? edit : undefined} onClose={() => setEdit(undefined)} />}
     </>
@@ -113,7 +115,7 @@ function SimpleList({ kind }: { kind: 'vehicles' | 'hospitals' }) {
         <button className="primary" disabled={act.busy}>Add</button>
       </form>
       <div className="tablewrap">
-        <table>
+        <Table>
           <thead><tr><th>{V ? 'Call sign' : 'Name'}</th><th>{V ? 'Station' : 'Code'}</th><th>Status</th><th /></tr></thead>
           <tbody>
             {data[kind].map((r: any) => {
@@ -127,7 +129,7 @@ function SimpleList({ kind }: { kind: 'vehicles' | 'hospitals' }) {
             })}
             {!data[kind].length && <tr><td colSpan={4} className="muted">None yet.</td></tr>}
           </tbody>
-        </table>
+        </Table>
       </div>
     </div>
   );
@@ -151,7 +153,7 @@ export function Audit() {
       {!data ? !error && <Loading /> : (
         <>
           <div className="tablewrap">
-            <table>
+            <Table>
               <thead><tr><th>When</th><th>Unit</th><th>Action</th><th>Record</th><th>Detail</th></tr></thead>
               <tbody>
                 {data.rows.map((r: any) => (
@@ -160,7 +162,7 @@ export function Audit() {
                 ))}
                 {!data.rows.length && <tr><td colSpan={5} className="muted">No entries.</td></tr>}
               </tbody>
-            </table>
+            </Table>
           </div>
           <div className="actions">
             <button disabled={!before.length} onClick={() => setBefore(before.slice(0, -1))}>← Newer</button>
@@ -178,8 +180,8 @@ export function Admin() {
     <div className="stack">
       <div className="bar">
         <h1>Administration</h1>
-        <div className="tabs">
-          {(['members', 'vehicles', 'hospitals'] as const).map((t) => <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{{ members: 'Members', vehicles: 'Vehicles', hospitals: 'Hospitals' }[t]}</button>)}
+        <div className="tabs" aria-label="View options">
+          {(['members', 'vehicles', 'hospitals'] as const).map((t) => <button key={t} aria-pressed={tab === t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{{ members: 'Members', vehicles: 'Vehicles', hospitals: 'Hospitals' }[t]}</button>)}
         </div>
       </div>
       {tab === 'members' ? <Members /> : <SimpleList key={tab} kind={tab} />}
